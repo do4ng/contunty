@@ -4,7 +4,7 @@ import { AppShell } from '../src/components/AppShell';
 import { MarkdownPreview } from '../src/components/MarkdownPreview';
 import { RequireAuth, useAuth } from '../src/lib/auth';
 import { normalizeDirectoryList } from '../src/lib/api';
-import { usePosts, useSettings } from '../src/lib/store';
+import { getDataStore, usePosts, useSettings } from '../src/lib/store';
 import { formatUpdatedAt } from '../src/lib/template';
 
 type FilterMode = 'all' | 'published' | 'draft';
@@ -539,6 +539,11 @@ function DashboardContent() {
                     key={post.id}
                     className={`post-row${isDragging ? ' post-row--dragging' : ''}`}
                     draggable={!isGuest}
+                    onMouseEnter={() => {
+                      void getDataStore()
+                        .loadPostById(post.slug)
+                        .catch(() => {});
+                    }}
                     onDragStart={isGuest ? undefined : (e) => handlePostDragStart(e, post.id)}
                     onDragEnd={isGuest ? undefined : handlePostDragEnd}
                   >

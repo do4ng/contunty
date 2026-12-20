@@ -2,7 +2,7 @@ import React, { useEffect, useSyncExternalStore } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { useRouter } from '$sendary-router';
 import { getSupabaseClient, isSupabaseConfigured } from './supabase';
-import { clearDataStore } from './store';
+import { clearDataStore, getDataStore } from './store';
 
 interface AuthState {
   session: Session | null;
@@ -32,12 +32,37 @@ const SERVER_SNAPSHOT: AuthState = {
   configured: isSupabaseConfigured(),
 };
 
+const GUEST_ACCESS_CACHE_KEY = 'contunty_guest_access';
+
+function readCachedGuestAccess(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(GUEST_ACCESS_CACHE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeCachedGuestAccess(allowed: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (allowed) {
+      window.localStorage.setItem(GUEST_ACCESS_CACHE_KEY, 'true');
+    } else {
+      window.localStorage.removeItem(GUEST_ACCESS_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 function createAuthStore(): AuthStore {
   const configured = isSupabaseConfigured();
+  const cachedGuestAccess = configured && readCachedGuestAccess();
   let state: AuthState = {
     session: null,
     user: null,
-    guestAccess: false,
+    guestAccess: cachedGuestAccess,
     loading: true,
     configured,
   };
@@ -56,7 +81,9 @@ function createAuthStore(): AuthStore {
       const supabase = getSupabaseClient();
       const { data, error } = await supabase.rpc('is_guest_cms_enabled');
       if (error) return false;
-      return data === true;
+      const allowed = data === true;
+      writeCachedGuestAccess(allowed);
+      return allowed;
     } catch {
       return false;
     }
@@ -73,20 +100,44 @@ function createAuthStore(): AuthStore {
 
     const supabase = getSupabaseClient();
 
-    supabase.auth.onAuthStateChange((_event, nextSession) => {
+    supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === 'SIGNED_OUT') {
+        clearDataStore();
+      }
       emit({
         session: nextSession,
         user: nextSession?.user ?? null,
       });
     });
 
+    // If guest mode was already known-enabled, start revalidating posts/info immediately
+    if (cachedGuestAccess) {
+      void getDataStore()
+        .loadPosts()
+        .catch(() => {});
+      void getDataStore()
+        .loadPublicSiteInfo()
+        .catch(() => {});
+    }
+
     void (async () => {
       try {
-        const {
-          data: { session: existingSession },
-        } = await supabase.auth.getSession();
+        // Run session check and guest-access check in parallel to avoid a sequential waterfall
+        const [sessionRes, guestAllowed] = await Promise.all([
+          supabase.auth.getSession(),
+          checkGuestAccess(),
+        ]);
+
+        const existingSession = sessionRes.data.session;
 
         if (existingSession) {
+          void getDataStore()
+            .loadPosts()
+            .catch(() => {});
+          void getDataStore()
+            .loadSettings()
+            .catch(() => {});
+
           emit({
             session: existingSession,
             user: existingSession.user,
@@ -96,7 +147,18 @@ function createAuthStore(): AuthStore {
           return;
         }
 
-        const guestAllowed = await checkGuestAccess();
+        if (guestAllowed) {
+          void getDataStore()
+            .loadPosts()
+            .catch(() => {});
+          void getDataStore()
+            .loadPublicSiteInfo()
+            .catch(() => {});
+        } else if (cachedGuestAccess) {
+          // Guest access was turned off on the server — wipe stale cache
+          clearDataStore();
+        }
+
         emit({
           session: null,
           user: null,
@@ -220,13 +282,49 @@ export function RequireAuth({
     }
   }, [loading, configured, allowed, router]);
 
-  if (loading || !allowed) {
+  // If guest access is already cached as allowed (or session exists), render immediately
+  // without blocking on background revalidation.
+  if (!allowed && loading) {
     return (
-      <div className="auth-gate" aria-busy="true">
-        <span className="spinner" aria-hidden="true" />
-        <span className="muted-caption">Verifying session…</span>
+      <div className="shell" aria-busy="true">
+        <header className="topbar">
+          <div className="topbar-inner">
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true" />
+              <span className="ghost-block" style={{ width: 72, height: 14 }} />
+            </div>
+            <div className="loading-inline">
+              <span className="spinner spinner--sm" aria-hidden="true" />
+              <span className="muted-caption">Loading…</span>
+            </div>
+          </div>
+        </header>
+        <main className="page-container">
+          <div className="page-header">
+            <div>
+              <div className="ghost-block" style={{ width: 120, height: 22 }} />
+              <div className="ghost-block" style={{ width: 180, height: 12, marginTop: 8 }} />
+            </div>
+          </div>
+          <ul className="post-list">
+            {[58, 42, 50, 36].map((w, i) => (
+              <li key={i} className="post-row">
+                <div className="post-row-main">
+                  <div className="ghost-block ghost-title" style={{ width: `${w}%` }} />
+                  <div className="post-row-meta">
+                    <span className="ghost-block ghost-meta" />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </main>
       </div>
     );
+  }
+
+  if (!allowed) {
+    return null;
   }
 
   return <>{children}</>;

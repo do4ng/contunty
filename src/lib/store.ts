@@ -95,8 +95,61 @@ function toSummary(post: Post): PostSummary {
   };
 }
 
+const STORAGE_CACHE_KEY = 'contunty_cache_v1';
+
+interface PersistedCache {
+  settings?: AppSettings;
+  posts?: PostSummary[];
+  postsById?: Record<string, Post>;
+}
+
+function readPersistedCache(): PersistedCache | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedCache;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedCache(state: DataStoreState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    // Cap cached full posts to the 12 most recent to keep localStorage lean
+    const entries = Object.entries(state.postsById).slice(-12);
+    const payload: PersistedCache = {
+      settings: state.settings,
+      posts: state.posts,
+      postsById: Object.fromEntries(entries),
+    };
+    window.localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore quota or storage access errors
+  }
+}
+
+function clearPersistedCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(STORAGE_CACHE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 function createDataStore(): DataStore {
-  let state: DataStoreState = { ...INITIAL_STATE, postsById: {} };
+  const persisted = readPersistedCache();
+  let state: DataStoreState = {
+    ...INITIAL_STATE,
+    settings: persisted?.settings
+      ? { ...DEFAULT_SETTINGS, ...persisted.settings }
+      : DEFAULT_SETTINGS,
+    posts: Array.isArray(persisted?.posts) ? persisted.posts : [],
+    postsById: persisted?.postsById ? { ...persisted.postsById } : {},
+  };
   const listeners = new Set<() => void>();
 
   let settingsInFlight: Promise<AppSettings> | null = null;
@@ -106,8 +159,11 @@ function createDataStore(): DataStore {
   let imagesInFlight: Promise<StorageImage[]> | null = null;
   const postByIdInFlight = new Map<string, Promise<Post | null>>();
 
-  function emit(patch: Partial<DataStoreState>) {
+  function emit(patch: Partial<DataStoreState>, persist = false) {
     state = { ...state, ...patch };
+    if (persist) {
+      writePersistedCache(state);
+    }
     for (const listener of listeners) {
       listener();
     }
@@ -125,11 +181,14 @@ function createDataStore(): DataStore {
     settingsInFlight = apiGetSettings()
       .then((loaded) => {
         applyThemePreference(loaded.editor_theme);
-        emit({
-          settings: loaded,
-          settingsLoaded: true,
-          settingsLoading: false,
-        });
+        emit(
+          {
+            settings: loaded,
+            settingsLoaded: true,
+            settingsLoading: false,
+          },
+          true,
+        );
         return loaded;
       })
       .catch((err) => {
@@ -157,13 +216,16 @@ function createDataStore(): DataStore {
     publicInfoInFlight = apiGetPublicSiteInfo()
       .then((info) => {
         publicInfoLoaded = true;
-        emit({
-          settings: {
-            ...state.settings,
-            site_title: info.site_title,
-            site_intro: info.site_intro,
+        emit(
+          {
+            settings: {
+              ...state.settings,
+              site_title: info.site_title,
+              site_intro: info.site_intro,
+            },
           },
-        });
+          true,
+        );
         return info;
       })
       .finally(() => {
@@ -176,11 +238,14 @@ function createDataStore(): DataStore {
   async function updateSettings(next: AppSettings): Promise<AppSettings> {
     applyThemePreference(next.editor_theme);
     const persisted = await apiSaveSettings(next);
-    emit({
-      settings: persisted,
-      settingsLoaded: true,
-      settingsLoading: false,
-    });
+    emit(
+      {
+        settings: persisted,
+        settingsLoaded: true,
+        settingsLoading: false,
+      },
+      true,
+    );
     return persisted;
   }
 
@@ -195,12 +260,15 @@ function createDataStore(): DataStore {
     emit({ postsLoading: true, postsError: null });
     postsInFlight = apiListPosts()
       .then((rows) => {
-        emit({
-          posts: rows,
-          postsLoaded: true,
-          postsLoading: false,
-          postsError: null,
-        });
+        emit(
+          {
+            posts: rows,
+            postsLoaded: true,
+            postsLoading: false,
+            postsError: null,
+          },
+          true,
+        );
         return rows;
       })
       .catch((err) => {
@@ -237,9 +305,12 @@ function createDataStore(): DataStore {
     const promise = apiGetPostById(idOrSlug)
       .then((post) => {
         if (post) {
-          emit({
-            postsById: { ...state.postsById, [post.id]: post },
-          });
+          emit(
+            {
+              postsById: { ...state.postsById, [post.id]: post },
+            },
+            true,
+          );
         }
         return post;
       })
@@ -256,10 +327,13 @@ function createDataStore(): DataStore {
     const summary = toSummary(created);
     const nextPosts = [summary, ...state.posts.filter((p) => p.id !== created.id)];
 
-    emit({
-      posts: nextPosts,
-      postsById: { ...state.postsById, [created.id]: created },
-    });
+    emit(
+      {
+        posts: nextPosts,
+        postsById: { ...state.postsById, [created.id]: created },
+      },
+      true,
+    );
 
     return created;
   }
@@ -269,10 +343,13 @@ function createDataStore(): DataStore {
     const summary = toSummary(updated);
     const nextPosts = [summary, ...state.posts.filter((p) => p.id !== id)];
 
-    emit({
-      posts: nextPosts,
-      postsById: { ...state.postsById, [id]: updated },
-    });
+    emit(
+      {
+        posts: nextPosts,
+        postsById: { ...state.postsById, [id]: updated },
+      },
+      true,
+    );
 
     return updated;
   }
@@ -290,12 +367,12 @@ function createDataStore(): DataStore {
       ? { ...state.postsById, [id]: { ...cached, directory: targetDir } }
       : state.postsById;
 
-    emit({ posts: nextPosts, postsById: nextById });
+    emit({ posts: nextPosts, postsById: nextById }, true);
 
     try {
       await apiUpdatePostDirectory(id, targetDir);
     } catch (err) {
-      emit({ posts: prevPosts, postsById: prevById });
+      emit({ posts: prevPosts, postsById: prevById }, true);
       throw err;
     }
   }
@@ -305,10 +382,13 @@ function createDataStore(): DataStore {
     const nextById = { ...state.postsById };
     delete nextById[id];
 
-    emit({
-      posts: state.posts.filter((p) => p.id !== id),
-      postsById: nextById,
-    });
+    emit(
+      {
+        posts: state.posts.filter((p) => p.id !== id),
+        postsById: nextById,
+      },
+      true,
+    );
   }
 
   async function addDirectory(name: string): Promise<string[]> {
@@ -430,6 +510,7 @@ function createDataStore(): DataStore {
     postsInFlight = null;
     imagesInFlight = null;
     postByIdInFlight.clear();
+    clearPersistedCache();
     emit({ ...INITIAL_STATE, postsById: {} });
   }
 
@@ -551,11 +632,13 @@ export function usePosts() {
     }
   }, [state.postsLoaded]);
 
+  const hasCachedPosts = state.posts.length > 0;
+
   return {
     posts: state.posts,
-    loaded: state.postsLoaded,
-    loading: !state.postsLoaded && state.postsLoading,
-    refreshing: state.postsLoaded && state.postsLoading,
+    loaded: state.postsLoaded || hasCachedPosts,
+    loading: !state.postsLoaded && !hasCachedPosts && state.postsLoading,
+    refreshing: (state.postsLoaded || hasCachedPosts) && state.postsLoading,
     error: state.postsError,
     refresh: () => getDataStore().loadPosts(true),
     move: (id: string, directory: string) => getDataStore().movePost(id, directory),

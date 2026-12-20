@@ -45,6 +45,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
   site_url: '',
 };
 
+export function sanitizeHttpUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return trimmed;
+    }
+  } catch {
+    // Reject malformed or non-HTTP(S) URLs
+  }
+  return '';
+}
+
 export function normalizeDirectoryName(raw: string): string {
   return raw
     .trim()
@@ -416,7 +430,7 @@ export async function getSettings(): Promise<AppSettings> {
     public_drafts_enabled,
     site_title: map.get('site_title')?.trim() || DEFAULT_SETTINGS.site_title,
     site_intro: map.get('site_intro') ?? '',
-    site_url: map.get('site_url')?.trim().replace(/\/+$/, '') ?? '',
+    site_url: sanitizeHttpUrl(map.get('site_url') ?? ''),
   };
 }
 
@@ -471,7 +485,7 @@ export async function saveSettings(next: AppSettings): Promise<AppSettings> {
     public_drafts_enabled: Boolean(next.public_drafts_enabled),
     site_title: next.site_title.trim() || DEFAULT_SETTINGS.site_title,
     site_intro: next.site_intro.trim(),
-    site_url: next.site_url.trim().replace(/\/+$/, ''),
+    site_url: sanitizeHttpUrl(next.site_url),
   };
 
   const rows = [
@@ -541,10 +555,28 @@ export async function saveTitleTemplate(template: string): Promise<string> {
   return value;
 }
 
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_MIME_TO_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+};
+
 export async function uploadImageWithMeta(file: File): Promise<StorageImage> {
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error('Image exceeds the 10 MB upload limit.');
+  }
+
+  const ext = ALLOWED_IMAGE_MIME_TO_EXT[file.type.toLowerCase()];
+  if (!ext) {
+    throw new Error(
+      'Unsupported image format. Allowed formats: PNG, JPG, WebP, GIF, AVIF.',
+    );
+  }
+
   const supabase = getSupabaseClient();
-  const extMatch = /\.([a-zA-Z0-9]+)$/.exec(file.name);
-  const ext = extMatch ? extMatch[1].toLowerCase() : 'png';
   const datePath = formatDateYYYYMMDD().replace(/-/g, '/');
   const name = `${Date.now()}-${generateRandomToken(6)}.${ext}`;
   const filePath = `${datePath}/${name}`;
@@ -554,7 +586,7 @@ export async function uploadImageWithMeta(file: File): Promise<StorageImage> {
     .upload(filePath, file, {
       cacheControl: '31536000',
       upsert: false,
-      contentType: file.type || undefined,
+      contentType: file.type,
     });
 
   if (uploadError) {

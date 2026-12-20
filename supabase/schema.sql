@@ -142,7 +142,7 @@ grant select, insert, update, delete on table public.settings to authenticated;
 
 -- 6. RLS Policies: posts
 -- Guests (anon) can always read published posts; drafts are readable by anon only when
--- public_drafts_enabled = 'true'. Authenticated admin can read all posts and write/update/delete.
+-- public_drafts_enabled = 'true'. Authenticated non-anonymous admin can read/write/delete.
 drop policy if exists "posts_select_public" on public.posts;
 drop policy if exists "posts_select_anon" on public.posts;
 create policy "posts_select_anon"
@@ -156,60 +156,90 @@ create policy "posts_select_authenticated"
   on public.posts
   for select
   to authenticated
-  using ((select auth.uid()) is not null);
+  using (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 drop policy if exists "posts_insert_authenticated" on public.posts;
 create policy "posts_insert_authenticated"
   on public.posts
   for insert
   to authenticated
-  with check ((select auth.uid()) is not null);
+  with check (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 drop policy if exists "posts_update_authenticated" on public.posts;
 create policy "posts_update_authenticated"
   on public.posts
   for update
   to authenticated
-  using ((select auth.uid()) is not null)
-  with check ((select auth.uid()) is not null);
+  using (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  )
+  with check (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 drop policy if exists "posts_delete_authenticated" on public.posts;
 create policy "posts_delete_authenticated"
   on public.posts
   for delete
   to authenticated
-  using ((select auth.uid()) is not null);
+  using (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 -- 7. RLS Policies: settings
--- Authenticated-only read and write
+-- Authenticated non-anonymous admin only
 drop policy if exists "settings_select_authenticated" on public.settings;
 create policy "settings_select_authenticated"
   on public.settings
   for select
   to authenticated
-  using ((select auth.uid()) is not null);
+  using (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 drop policy if exists "settings_insert_authenticated" on public.settings;
 create policy "settings_insert_authenticated"
   on public.settings
   for insert
   to authenticated
-  with check ((select auth.uid()) is not null);
+  with check (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 drop policy if exists "settings_update_authenticated" on public.settings;
 create policy "settings_update_authenticated"
   on public.settings
   for update
   to authenticated
-  using ((select auth.uid()) is not null)
-  with check ((select auth.uid()) is not null);
+  using (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  )
+  with check (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 drop policy if exists "settings_delete_authenticated" on public.settings;
 create policy "settings_delete_authenticated"
   on public.settings
   for delete
   to authenticated
-  using ((select auth.uid()) is not null);
+  using (
+    (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 -- 8. Storage bucket & RLS policies for drag-and-drop image uploads
 insert into storage.buckets (id, name, public)
@@ -228,19 +258,35 @@ create policy "images_insert_authenticated"
   on storage.objects
   for insert
   to authenticated
-  with check (bucket_id = 'images' and (select auth.uid()) is not null);
+  with check (
+    bucket_id = 'images'
+    and (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 drop policy if exists "images_update_authenticated" on storage.objects;
 create policy "images_update_authenticated"
   on storage.objects
   for update
   to authenticated
-  using (bucket_id = 'images' and (select auth.uid()) is not null)
-  with check (bucket_id = 'images' and (select auth.uid()) is not null);
+  using (
+    bucket_id = 'images'
+    and (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  )
+  with check (
+    bucket_id = 'images'
+    and (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
 
 drop policy if exists "images_delete_authenticated" on storage.objects;
 create policy "images_delete_authenticated"
   on storage.objects
   for delete
   to authenticated
-  using (bucket_id = 'images' and (select auth.uid()) is not null);
+  using (
+    bucket_id = 'images'
+    and (select auth.uid()) is not null
+    and coalesce(((select auth.jwt()) ->> 'is_anonymous')::boolean, false) = false
+  );
