@@ -43,7 +43,7 @@ function WriteContent() {
     setError(null);
     try {
       const created = await getDataStore().createPost(input);
-      void router.replace(`/edit/${created.id}`);
+      void router.replace(`/c/${encodeURIComponent(created.slug)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save post.');
     } finally {

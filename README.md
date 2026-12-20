@@ -8,13 +8,13 @@ I built this so I can write, edit, and organize blog posts from my phone or any 
 
 - **Framework**: Sendary (Vite + React + TypeScript)
 - **Database, Auth & Storage**: Supabase (PostgreSQL, Row-Level Security, Supabase Auth, Storage)
-- **Hosting**: Vercel (static pages + Vercel adapter for `/edit/[id]`)
+- **Hosting**: Vercel (static pages + Vercel adapter for `/c/[id]`)
 
 ## Features
 
 - **Single-owner auth (`/login`)**: Email/password sign-in only (no signup UI). Unauthenticated visitors are redirected to `/login` unless read-only guest access is enabled in **Settings → Privacy**.
 - **Posts & directories (`/`)**: Latest-first list, `Published` / `Draft` filters, inline delete confirmation, client-side store caching across route changes, and drag-and-drop directory organization.
-- **Markdown editor (`/write`, `/edit/[id]`)**:
+- **Markdown editor (`/write`, `/c/[id]`)**:
   - Mobile-first `Write` / `Preview` tabs, desktop `Split` view, and a quick formatting toolbar with mobile image upload.
   - Lightweight inline Markdown highlighting (`#` headings, `**bold**`, `__bold__`, `*italic*`, `` `code` ``, `~~strike~~`) without shifting cursor alignment.
   - Prettier formatting on `Cmd/Ctrl + S` (or `Alt + Shift + F`) with cursor and scroll position preserved.
@@ -59,7 +59,7 @@ yarn build
 
 ## Deploying to Vercel
 
-`vite.config.ts` uses `sendary({ adapter: 'vercel' })`, and `vercel.json` rewrites `/edit/:id` and `/_sendary/data` to [`api/ssr.mjs`](./api/ssr.mjs) while static routes (`/`, `/login`, `/write`, `/images`, `/settings`, `/guide`) are served directly from `dist/`.
+`vite.config.ts` uses `sendary({ adapter: 'vercel' })`, and `vercel.json` rewrites `/c/:id` and `/_sendary/data` to [`api/ssr.mjs`](./api/ssr.mjs) while static routes (`/`, `/login`, `/write`, `/images`, `/settings`, `/guide`) are served directly from `dist/`.
 
 1. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Vercel project environment variables.
 2. Deploy — Vercel runs `yarn build` and serves `dist/`.

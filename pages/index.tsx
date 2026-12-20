@@ -553,7 +553,7 @@ function DashboardContent() {
                     )}
 
                     <div className="post-row-main">
-                      <Link href={`/edit/${post.id}`} className="post-row-title">
+                      <Link href={`/c/${encodeURIComponent(post.slug)}`} className="post-row-title">
                         {post.title}
                       </Link>
                       <div className="post-row-meta">
@@ -593,7 +593,7 @@ function DashboardContent() {
 
                     <div className="post-row-actions">
                       {isGuest ? (
-                        <Link href={`/edit/${post.id}`} className="btn btn--sm">
+                        <Link href={`/c/${encodeURIComponent(post.slug)}`} className="btn btn--sm">
                           <i className="ri-eye-line icon icon--sm" aria-hidden="true" />
                           <span>Read</span>
                         </Link>
@@ -634,7 +634,7 @@ function DashboardContent() {
                               <span>View</span>
                             </a>
                           )}
-                          <Link href={`/edit/${post.id}`} className="btn btn--sm">
+                          <Link href={`/c/${encodeURIComponent(post.slug)}`} className="btn btn--sm">
                             <i className="ri-edit-line icon icon--sm" aria-hidden="true" />
                             <span>Edit</span>
                           </Link>

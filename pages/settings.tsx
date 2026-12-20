@@ -325,7 +325,7 @@ function SettingsContent() {
             <h2 className="section-heading">Metadata schema</h2>
             <p className="section-desc">
               Define structured fields that appear automatically in the Metadata panel on{' '}
-              <code>/write</code> and <code>/edit/[id]</code>. Default values support{' '}
+              <code>/write</code> and <code>/c/[id]</code>. Default values support{' '}
               <code>{'{date}'}</code>, <code>{'{time}'}</code>, and <code>{'{random}'}</code>.
             </p>
 

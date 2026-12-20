@@ -217,31 +217,37 @@ function createDataStore(): DataStore {
     return postsInFlight;
   }
 
-  async function loadPostById(id: string, force = false): Promise<Post | null> {
-    if (!id) return null;
-    if (!force && state.postsById[id]) {
-      return state.postsById[id];
+  async function loadPostById(idOrSlug: string, force = false): Promise<Post | null> {
+    if (!idOrSlug) return null;
+    if (!force) {
+      if (state.postsById[idOrSlug]) {
+        return state.postsById[idOrSlug];
+      }
+      const bySlug = Object.values(state.postsById).find((p) => p.slug === idOrSlug);
+      if (bySlug) {
+        return bySlug;
+      }
     }
 
-    const existing = postByIdInFlight.get(id);
+    const existing = postByIdInFlight.get(idOrSlug);
     if (existing) {
       return existing;
     }
 
-    const promise = apiGetPostById(id)
+    const promise = apiGetPostById(idOrSlug)
       .then((post) => {
         if (post) {
           emit({
-            postsById: { ...state.postsById, [id]: post },
+            postsById: { ...state.postsById, [post.id]: post },
           });
         }
         return post;
       })
       .finally(() => {
-        postByIdInFlight.delete(id);
+        postByIdInFlight.delete(idOrSlug);
       });
 
-    postByIdInFlight.set(id, promise);
+    postByIdInFlight.set(idOrSlug, promise);
     return promise;
   }
 

@@ -145,12 +145,16 @@ export async function listPosts(): Promise<PostSummary[]> {
   }));
 }
 
-export async function getPostById(id: string): Promise<Post | null> {
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function getPostById(idOrSlug: string): Promise<Post | null> {
   const supabase = getSupabaseClient();
+  const column = UUID_REGEX.test(idOrSlug) ? 'id' : 'slug';
   const { data, error } = await supabase
     .from('posts')
     .select('id, slug, title, content, directory, metadata, is_published, created_at, updated_at')
-    .eq('id', id)
+    .eq(column, idOrSlug)
     .maybeSingle();
 
   if (error) {

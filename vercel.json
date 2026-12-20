@@ -4,7 +4,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/edit/:id",
+      "source": "/c/:id",
       "destination": "/api/ssr"
     },
     {

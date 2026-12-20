@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { Link } from 'sendary/components';
 
 interface MarkdownPreviewProps {
   title?: string;
@@ -48,6 +49,16 @@ export function MarkdownPreview({ title, content }: MarkdownPreviewProps) {
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{
+              a({ href, children, ...rest }) {
+                if (href && href.startsWith('/') && !href.startsWith('//')) {
+                  return <Link href={href}>{children}</Link>;
+                }
+                return (
+                  <a {...rest} href={href} target="_blank" rel="noopener noreferrer">
+                    {children}
+                  </a>
+                );
+              },
               img({ src, alt, ...rest }) {
                 if (!src) return null;
                 return (
