@@ -7,26 +7,212 @@ import { PostEditor } from '../../src/components/PostEditor';
 import { RequireAuth, useAuth } from '../../src/lib/auth';
 import { getDataStore, useDataStore, useSettings } from '../../src/lib/store';
 import { formatUpdatedAt } from '../../src/lib/template';
-import type { PostInput } from '../../src/types/database';
+import type { Post, PostInput, PostMetadata } from '../../src/types/database';
 
-export const dynamic = true;
+interface ServerSiteInfo {
+  site_title: string;
+  site_intro: string;
+}
+
+interface ContentServerProps {
+  initialPost: Post | null;
+  siteInfo: ServerSiteInfo;
+}
 
 interface ContentPageProps {
+  props?: ContentServerProps;
   params?: { id?: string };
 }
 
-function ContentView({ idOrSlug }: { idOrSlug: string }) {
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function readServerEnv(): Promise<{ url: string; key: string }> {
+  const nodeProcess = (
+    globalThis as {
+      process?: {
+        env?: Record<string, string | undefined>;
+        cwd?: () => string;
+      };
+    }
+  ).process;
+  const env = nodeProcess?.env ?? {};
+
+  let url = env.VITE_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim() || '';
+  let key =
+    env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    env.VITE_SUPABASE_ANON_KEY?.trim() ||
+    env.SUPABASE_ANON_KEY?.trim() ||
+    '';
+
+  // In local `vite dev`, `.env.local` may not be populated into `process.env`
+  if ((!url || !key) && typeof nodeProcess?.cwd === 'function') {
+    try {
+      const fsModName = 'node:fs';
+      const pathModName = 'node:path';
+      const [{ readFileSync, existsSync }, { join }] = await Promise.all([
+        import(/* @vite-ignore */ fsModName) as Promise<{
+          readFileSync: (p: string, enc: string) => string;
+          existsSync: (p: string) => boolean;
+        }>,
+        import(/* @vite-ignore */ pathModName) as Promise<{
+          join: (...parts: string[]) => string;
+        }>,
+      ]);
+      for (const filename of ['.env.local', '.env']) {
+        const filePath = join(nodeProcess.cwd(), filename);
+        if (!existsSync(filePath)) continue;
+        const raw = readFileSync(filePath, 'utf-8');
+        for (const line of raw.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith('#')) continue;
+          const eq = trimmed.indexOf('=');
+          if (eq <= 0) continue;
+          const k = trimmed.slice(0, eq).trim();
+          const v = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+          if (!url && (k === 'VITE_SUPABASE_URL' || k === 'SUPABASE_URL')) url = v;
+          if (
+            !key &&
+            (k === 'VITE_SUPABASE_PUBLISHABLE_KEY' ||
+              k === 'VITE_SUPABASE_ANON_KEY' ||
+              k === 'SUPABASE_ANON_KEY')
+          ) {
+            key = v;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal in edge/serverless runtimes where process.env is already set
+    }
+  }
+
+  return { url, key };
+}
+
+function normalizeServerMetadata(raw: unknown): PostMetadata {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: PostMetadata = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!key || v === null || v === undefined) continue;
+    out[key] = typeof v === 'string' ? v : String(v);
+  }
+  return out;
+}
+
+export async function getServerSideProps({
+  params,
+}: {
+  params: Record<string, string>;
+}): Promise<ContentServerProps> {
+  const idOrSlug = params?.id ?? '';
+  const fallback: ContentServerProps = {
+    initialPost: null,
+    siteInfo: { site_title: 'contunty', site_intro: '' },
+  };
+
+  if (!idOrSlug) return fallback;
+
+  const { url, key } = await readServerEnv();
+  if (!url || !key) return fallback;
+
+  const baseUrl = url.replace(/\/+$/, '');
+  const column = UUID_REGEX.test(idOrSlug) ? 'id' : 'slug';
+  const select =
+    'id,slug,title,content,directory,position,metadata,is_published,created_at,updated_at';
+  const postUrl = `${baseUrl}/rest/v1/posts?select=${select}&${column}=eq.${encodeURIComponent(
+    idOrSlug,
+  )}&limit=1`;
+  const siteInfoUrl = `${baseUrl}/rest/v1/rpc/get_public_site_info`;
+
+  const headers = {
+    apikey: key,
+    authorization: `Bearer ${key}`,
+    accept: 'application/json',
+  };
+
+  try {
+    const [postRes, infoRes] = await Promise.all([
+      fetch(postUrl, { headers }),
+      fetch(siteInfoUrl, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: '{}',
+      }),
+    ]);
+
+    let initialPost: Post | null = null;
+    if (postRes.ok) {
+      const rows = (await postRes.json()) as Array<Record<string, unknown>>;
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (row && typeof row.id === 'string') {
+        initialPost = {
+          id: row.id,
+          slug: String(row.slug ?? ''),
+          title: String(row.title ?? ''),
+          content: String(row.content ?? ''),
+          directory: typeof row.directory === 'string' ? row.directory : '',
+          position: typeof row.position === 'number' ? row.position : 0,
+          metadata: normalizeServerMetadata(row.metadata),
+          is_published: Boolean(row.is_published),
+          created_at: String(row.created_at ?? ''),
+          updated_at: String(row.updated_at ?? ''),
+        };
+      }
+    }
+
+    let siteInfo: ServerSiteInfo = { site_title: 'contunty', site_intro: '' };
+    if (infoRes.ok) {
+      const info = (await infoRes.json()) as Record<string, unknown> | null;
+      if (info && typeof info === 'object') {
+        siteInfo = {
+          site_title:
+            typeof info.site_title === 'string' && info.site_title.trim()
+              ? info.site_title.trim()
+              : 'contunty',
+          site_intro: typeof info.site_intro === 'string' ? info.site_intro : '',
+        };
+      }
+    }
+
+    return { initialPost, siteInfo };
+  } catch {
+    return fallback;
+  }
+}
+
+function ContentView({
+  idOrSlug,
+  serverPost,
+  serverSiteInfo,
+}: {
+  idOrSlug: string;
+  serverPost: Post | null;
+  serverSiteInfo?: ServerSiteInfo;
+}) {
   const { isGuest } = useAuth();
   const router = useRouter();
   const dataState = useDataStore();
   const { settings } = useSettings(!isGuest);
-  const cachedPost = idOrSlug
+
+  const cachedFromStore = idOrSlug
     ? dataState.postsById[idOrSlug] ??
       Object.values(dataState.postsById).find((p) => p.slug === idOrSlug) ??
       null
     : null;
 
-  const [loading, setLoading] = useState(!cachedPost);
+  const matchingServerPost =
+    serverPost && (serverPost.id === idOrSlug || serverPost.slug === idOrSlug)
+      ? serverPost
+      : null;
+
+  const post = cachedFromStore ?? matchingServerPost;
+  const siteTitle =
+    settings.site_title !== 'contunty'
+      ? settings.site_title
+      : (serverSiteInfo?.site_title ?? settings.site_title);
+
+  const [loading, setLoading] = useState(!post);
   const [notFound, setNotFound] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +228,12 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
         return;
       }
 
+      if (matchingServerPost) {
+        setLoading(false);
+        setNotFound(false);
+        return;
+      }
+
       const currentState = getDataStore().getState();
       if (
         currentState.postsById[idOrSlug] ||
@@ -49,6 +241,13 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
       ) {
         setLoading(false);
         setNotFound(false);
+        return;
+      }
+
+      // For guests, if SSR already checked anon access and returned null, no need to wait again
+      if (isGuest && serverPost === null && serverSiteInfo) {
+        setNotFound(true);
+        setLoading(false);
         return;
       }
 
@@ -77,23 +276,23 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
     return () => {
       active = false;
     };
-  }, [idOrSlug]);
+  }, [idOrSlug, matchingServerPost, isGuest, serverPost, serverSiteInfo]);
 
   // Canonicalize /c/<uuid> to /c/<slug> once the post is loaded
   useEffect(() => {
-    if (!cachedPost) return;
-    if (idOrSlug !== cachedPost.slug && idOrSlug === cachedPost.id) {
-      void router.replace(`/c/${encodeURIComponent(cachedPost.slug)}`);
+    if (!post) return;
+    if (idOrSlug !== post.slug && idOrSlug === post.id) {
+      void router.replace(`/c/${encodeURIComponent(post.slug)}`);
     }
-  }, [cachedPost, idOrSlug, router]);
+  }, [post, idOrSlug, router]);
 
   async function handleSave(input: PostInput) {
-    if (!cachedPost || isGuest) return;
+    if (!post || isGuest) return;
     setSaving(true);
     setError(null);
     setSavedNotice(null);
     try {
-      const updated = await getDataStore().updatePost(cachedPost.id, input);
+      const updated = await getDataStore().updatePost(post.id, input);
       setSavedNotice(updated.is_published ? 'Published' : 'Draft saved');
       if (updated.slug !== idOrSlug) {
         void router.replace(`/c/${encodeURIComponent(updated.slug)}`);
@@ -105,11 +304,11 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
     }
   }
 
-  if (loading && !cachedPost) {
+  if (loading && !post) {
     return (
       <>
         <Head>
-          <title>{`${settings.site_title} - contunty`}</title>
+          <title>{`${siteTitle} - contunty`}</title>
         </Head>
         <div className="editor-shell" aria-busy="true">
           <header className="editor-bar">
@@ -143,13 +342,13 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
     );
   }
 
-  if (notFound || !cachedPost || (isGuest && !cachedPost.is_published)) {
+  if (notFound || !post || (isGuest && !post.is_published)) {
     return (
       <>
         <Head>
-          <title>{`${settings.site_title} - contunty`}</title>
+          <title>{`${siteTitle} - contunty`}</title>
         </Head>
-        <AppShell siteTitle={settings.site_title}>
+        <AppShell siteTitle={siteTitle}>
           <div className="empty-state">
             <p>{error || 'Post not found.'}</p>
             <Link href="/" className="btn">
@@ -162,52 +361,54 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
   }
 
   if (isGuest) {
-    const metaEntries = Object.entries(cachedPost.metadata ?? {});
+    const metaEntries = Object.entries(post.metadata ?? {});
+    const description = post.metadata?.description || post.metadata?.excerpt || '';
 
     return (
       <>
         <Head>
-          <title>{`${cachedPost.title} - ${settings.site_title}`}</title>
+          <title>{`${post.title} - ${siteTitle}`}</title>
+          {description ? <meta name="description" content={description} /> : <></>}
         </Head>
-        <AppShell siteTitle={settings.site_title}>
+        <AppShell siteTitle={siteTitle}>
           <div className="page-header">
             <div>
               <Link href="/" className="btn btn--ghost btn--sm" style={{ marginBottom: 12 }}>
                 <i className="ri-arrow-left-line icon icon--sm" aria-hidden="true" />
                 <span>Posts</span>
               </Link>
-              <h1 className="page-title">{cachedPost.title}</h1>
+              <h1 className="page-title">{post.title}</h1>
               <div className="post-row-meta" style={{ marginTop: 8 }}>
                 <span
                   className={`status-label ${
-                    cachedPost.is_published
+                    post.is_published
                       ? 'status-label--published'
                       : 'status-label--draft'
                   }`}
                 >
                   <span className="status-dot" aria-hidden="true" />
-                  {cachedPost.is_published ? 'Published' : 'Draft'}
+                  {post.is_published ? 'Published' : 'Draft'}
                 </span>
-                {cachedPost.directory && (
+                {post.directory && (
                   <>
                     <span className="meta-sep" aria-hidden="true">
                       /
                     </span>
                     <span className="dir-badge">
                       <i className="ri-folder-line icon icon--sm" aria-hidden="true" />
-                      <span>{cachedPost.directory}</span>
+                      <span>{post.directory}</span>
                     </span>
                   </>
                 )}
                 <span className="meta-sep" aria-hidden="true">
                   /
                 </span>
-                <span className="mono-slug">{cachedPost.slug}</span>
+                <span className="mono-slug">{post.slug}</span>
                 <span className="meta-sep" aria-hidden="true">
                   /
                 </span>
-                <time dateTime={cachedPost.updated_at}>
-                  {formatUpdatedAt(cachedPost.updated_at)}
+                <time dateTime={post.updated_at}>
+                  {formatUpdatedAt(post.updated_at)}
                 </time>
               </div>
             </div>
@@ -224,7 +425,7 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
             </ul>
           )}
 
-          <MarkdownPreview content={cachedPost.content} />
+          <MarkdownPreview content={post.content} />
         </AppShell>
       </>
     );
@@ -233,16 +434,16 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
   return (
     <>
       <Head>
-        <title>{`${cachedPost.title} - ${settings.site_title}`}</title>
+        <title>{`${post.title} - ${siteTitle}`}</title>
       </Head>
       <PostEditor
         mode="edit"
-        initialTitle={cachedPost.title}
-        initialSlug={cachedPost.slug}
-        initialContent={cachedPost.content}
-        initialDirectory={cachedPost.directory}
-        initialMetadata={cachedPost.metadata}
-        initialPublished={cachedPost.is_published}
+        initialTitle={post.title}
+        initialSlug={post.slug}
+        initialContent={post.content}
+        initialDirectory={post.directory}
+        initialMetadata={post.metadata}
+        initialPublished={post.is_published}
         settings={settings}
         onSave={handleSave}
         saving={saving}
@@ -253,14 +454,31 @@ function ContentView({ idOrSlug }: { idOrSlug: string }) {
   );
 }
 
-export default function ContentPage({ params }: ContentPageProps) {
+export default function ContentPage({ props, params }: ContentPageProps) {
   const routeParams = useParams();
   const rawId = params?.id ?? routeParams?.id;
   const idOrSlug = Array.isArray(rawId) ? rawId[0] : (rawId ?? '');
+  const serverPost = props?.initialPost ?? null;
+  const serverSiteInfo = props?.siteInfo;
+  const ssrTitle = serverPost
+    ? `${serverPost.title} - ${serverSiteInfo?.site_title ?? 'contunty'}`
+    : `${serverSiteInfo?.site_title ?? 'contunty'} - contunty`;
+  const ssrDesc =
+    serverPost?.metadata?.description || serverPost?.metadata?.excerpt || '';
 
   return (
-    <RequireAuth allowGuest>
-      <ContentView idOrSlug={idOrSlug} />
-    </RequireAuth>
+    <>
+      <Head>
+        <title>{ssrTitle}</title>
+        {ssrDesc ? <meta name="description" content={ssrDesc} /> : <></>}
+      </Head>
+      <RequireAuth allowGuest>
+        <ContentView
+          idOrSlug={idOrSlug}
+          serverPost={serverPost}
+          serverSiteInfo={serverSiteInfo}
+        />
+      </RequireAuth>
+    </>
   );
 }
