@@ -23,6 +23,7 @@ create table if not exists public.posts (
   title text not null,
   content text not null default '',
   directory text not null default '',
+  position integer not null default 0,
   metadata jsonb not null default '{}'::jsonb,
   is_published boolean not null default false,
   created_at timestamptz not null default now(),
@@ -36,8 +37,14 @@ alter table public.posts
 alter table public.posts
   add column if not exists directory text not null default '';
 
+alter table public.posts
+  add column if not exists position integer not null default 0;
+
 create index if not exists posts_updated_at_idx
   on public.posts (updated_at desc);
+
+create index if not exists posts_position_idx
+  on public.posts (position asc, updated_at desc);
 
 create index if not exists posts_directory_idx
   on public.posts (directory);

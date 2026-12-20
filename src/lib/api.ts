@@ -141,7 +141,10 @@ export async function listPosts(): Promise<PostSummary[]> {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('posts')
-    .select('id, slug, title, directory, metadata, is_published, created_at, updated_at')
+    .select(
+      'id, slug, title, directory, position, metadata, is_published, created_at, updated_at',
+    )
+    .order('position', { ascending: true })
     .order('updated_at', { ascending: false });
 
   if (error) {
@@ -149,12 +152,16 @@ export async function listPosts(): Promise<PostSummary[]> {
   }
 
   return (data ?? []).map((row) => ({
-    ...(row as Omit<PostSummary, 'metadata' | 'directory'>),
+    ...(row as Omit<PostSummary, 'metadata' | 'directory' | 'position'>),
     directory: normalizeDirectoryName(
       typeof (row as { directory?: unknown }).directory === 'string'
         ? ((row as { directory?: string }).directory ?? '')
         : '',
     ),
+    position:
+      typeof (row as { position?: unknown }).position === 'number'
+        ? ((row as { position?: number }).position ?? 0)
+        : 0,
     metadata: normalizeMetadata((row as { metadata?: unknown }).metadata),
   }));
 }
@@ -167,7 +174,9 @@ export async function getPostById(idOrSlug: string): Promise<Post | null> {
   const column = UUID_REGEX.test(idOrSlug) ? 'id' : 'slug';
   const { data, error } = await supabase
     .from('posts')
-    .select('id, slug, title, content, directory, metadata, is_published, created_at, updated_at')
+    .select(
+      'id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
+    )
     .eq(column, idOrSlug)
     .maybeSingle();
 
@@ -178,12 +187,16 @@ export async function getPostById(idOrSlug: string): Promise<Post | null> {
   if (!data) return null;
 
   return {
-    ...(data as Omit<Post, 'metadata' | 'directory'>),
+    ...(data as Omit<Post, 'metadata' | 'directory' | 'position'>),
     directory: normalizeDirectoryName(
       typeof (data as { directory?: unknown }).directory === 'string'
         ? ((data as { directory?: string }).directory ?? '')
         : '',
     ),
+    position:
+      typeof (data as { position?: unknown }).position === 'number'
+        ? ((data as { position?: number }).position ?? 0)
+        : 0,
     metadata: normalizeMetadata((data as { metadata?: unknown }).metadata),
   };
 }
@@ -193,6 +206,7 @@ export async function createPost(input: PostInput): Promise<Post> {
   const title = input.title.trim();
   const slug = input.slug.trim() || generateSlug(title);
   const directory = normalizeDirectoryName(input.directory ?? '');
+  const position = typeof input.position === 'number' ? input.position : 0;
   const metadata = normalizeMetadata(input.metadata);
 
   const { data, error } = await supabase
@@ -202,10 +216,13 @@ export async function createPost(input: PostInput): Promise<Post> {
       slug,
       content: input.content,
       directory,
+      position,
       metadata,
       is_published: input.is_published,
     })
-    .select('id, slug, title, content, directory, metadata, is_published, created_at, updated_at')
+    .select(
+      'id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
+    )
     .single();
 
   if (error) {
@@ -216,12 +233,16 @@ export async function createPost(input: PostInput): Promise<Post> {
   }
 
   return {
-    ...(data as Omit<Post, 'metadata' | 'directory'>),
+    ...(data as Omit<Post, 'metadata' | 'directory' | 'position'>),
     directory: normalizeDirectoryName(
       typeof (data as { directory?: unknown }).directory === 'string'
         ? ((data as { directory?: string }).directory ?? '')
         : '',
     ),
+    position:
+      typeof (data as { position?: unknown }).position === 'number'
+        ? ((data as { position?: number }).position ?? 0)
+        : 0,
     metadata: normalizeMetadata((data as { metadata?: unknown }).metadata),
   };
 }
@@ -244,7 +265,9 @@ export async function updatePost(id: string, input: PostInput): Promise<Post> {
       is_published: input.is_published,
     })
     .eq('id', id)
-    .select('id, slug, title, content, directory, metadata, is_published, created_at, updated_at')
+    .select(
+      'id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
+    )
     .single();
 
   if (error) {
@@ -255,14 +278,36 @@ export async function updatePost(id: string, input: PostInput): Promise<Post> {
   }
 
   return {
-    ...(data as Omit<Post, 'metadata' | 'directory'>),
+    ...(data as Omit<Post, 'metadata' | 'directory' | 'position'>),
     directory: normalizeDirectoryName(
       typeof (data as { directory?: unknown }).directory === 'string'
         ? ((data as { directory?: string }).directory ?? '')
         : '',
     ),
+    position:
+      typeof (data as { position?: unknown }).position === 'number'
+        ? ((data as { position?: number }).position ?? 0)
+        : 0,
     metadata: normalizeMetadata((data as { metadata?: unknown }).metadata),
   };
+}
+
+export async function updatePostPositions(
+  updates: Array<{ id: string; position: number }>,
+): Promise<void> {
+  if (updates.length === 0) return;
+  const supabase = getSupabaseClient();
+
+  const results = await Promise.all(
+    updates.map(({ id, position }) =>
+      supabase.from('posts').update({ position }).eq('id', id),
+    ),
+  );
+
+  const failed = results.find((res) => res.error);
+  if (failed?.error) {
+    throw new Error(failed.error.message);
+  }
 }
 
 export async function updatePostDirectory(id: string, directory: string): Promise<void> {

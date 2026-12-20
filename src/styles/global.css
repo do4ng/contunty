@@ -575,6 +575,7 @@ button:disabled {
 }
 
 .post-row {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -586,6 +587,25 @@ button:disabled {
 
 .post-row--dragging {
   opacity: 0.45;
+}
+
+.post-row--drop-before::before,
+.post-row--drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--ink);
+  pointer-events: none;
+}
+
+.post-row--drop-before::before {
+  top: -1px;
+}
+
+.post-row--drop-after::after {
+  bottom: -1px;
 }
 
 .drag-handle {

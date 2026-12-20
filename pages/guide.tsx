@@ -159,6 +159,7 @@ Use this specification when building a frontend blog or tool that reads content 
 - \`title\`: \`text\`
 - \`content\`: \`text\` (GFM Markdown)
 - \`directory\`: \`text\` (empty string \`""\` for root, or folder path like \`notes\` / \`dev/react\`)
+- \`position\`: \`integer\` (ascending display order, managed via drag-and-drop)
 - \`metadata\`: \`jsonb\` (key-value string map)
 - \`is_published\`: \`boolean\` (default \`false\`)
 - \`created_at\`: \`timestamptz\`
@@ -201,12 +202,13 @@ export interface Post {
 
 ## Recommended Queries (\`@supabase/supabase-js\`)
 \`\`\`ts
-// List published posts (optionally filter by directory)
+// List published posts in configured display order
 const { data } = await supabase
   .from('posts')
-  .select('id, slug, title, directory, metadata, created_at, updated_at')
+  .select('id, slug, title, directory, position, metadata, created_at, updated_at')
   .eq('is_published', true)
-  .order('created_at', { ascending: false });
+  .order('position', { ascending: true })
+  .order('updated_at', { ascending: false });
 
 // Fetch single post by slug
 const { data: post } = await supabase

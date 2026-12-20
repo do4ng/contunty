@@ -20,6 +20,7 @@ function DashboardContent() {
     error: loadError,
     refresh,
     move,
+    reorder,
     remove,
     addDirectory,
     renameDirectory,
@@ -36,6 +37,10 @@ function DashboardContent() {
   // Drag-and-drop state
   const [draggingPostId, setDraggingPostId] = useState<string | null>(null);
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
+  const [dropTargetPost, setDropTargetPost] = useState<{
+    id: string;
+    placement: 'before' | 'after';
+  } | null>(null);
 
   // Directory create / rename state
   const [addingDir, setAddingDir] = useState(false);
@@ -160,6 +165,55 @@ function DashboardContent() {
   function handlePostDragEnd() {
     setDraggingPostId(null);
     setDropTargetDir(null);
+    setDropTargetPost(null);
+  }
+
+  function handlePostDragOver(event: React.DragEvent<HTMLLIElement>, targetId: string) {
+    if (isGuest) return;
+    if (!draggingPostId && !event.dataTransfer.types.includes('text/contunty-post-id')) {
+      return;
+    }
+    if (draggingPostId === targetId) return;
+
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const placement: 'before' | 'after' =
+      event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+
+    setDropTargetDir(null);
+    setDropTargetPost((prev) =>
+      prev && prev.id === targetId && prev.placement === placement
+        ? prev
+        : { id: targetId, placement },
+    );
+  }
+
+  function handlePostDragLeave(targetId: string) {
+    setDropTargetPost((prev) => (prev?.id === targetId ? null : prev));
+  }
+
+  async function handlePostDrop(event: React.DragEvent<HTMLLIElement>, targetId: string) {
+    if (isGuest) return;
+    event.preventDefault();
+    const draggedId = event.dataTransfer.getData('text/contunty-post-id') || draggingPostId;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const placement: 'before' | 'after' =
+      event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+
+    setDraggingPostId(null);
+    setDropTargetDir(null);
+    setDropTargetPost(null);
+
+    if (!draggedId || draggedId === targetId) return;
+
+    setActionError(null);
+    try {
+      await reorder(draggedId, targetId, placement);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to reorder posts.');
+    }
   }
 
   function handleDirDragOver(event: React.DragEvent<HTMLLIElement>, targetDir: string) {
@@ -447,7 +501,7 @@ function DashboardContent() {
           )}
 
           {!isGuest && (
-            <p className="dir-hint">Drag any post onto a directory to move it.</p>
+            <p className="dir-hint">Drag posts to reorder or drop onto a directory.</p>
           )}
         </aside>
 
@@ -533,11 +587,17 @@ function DashboardContent() {
                 const isConfirming = confirmDeleteId === post.id;
                 const isDeleting = deletingId === post.id;
                 const isDragging = draggingPostId === post.id;
+                const dropClass =
+                  dropTargetPost?.id === post.id
+                    ? dropTargetPost.placement === 'before'
+                      ? ' post-row--drop-before'
+                      : ' post-row--drop-after'
+                    : '';
 
                 return (
                   <li
                     key={post.id}
-                    className={`post-row${isDragging ? ' post-row--dragging' : ''}`}
+                    className={`post-row${isDragging ? ' post-row--dragging' : ''}${dropClass}`}
                     draggable={!isGuest}
                     onMouseEnter={() => {
                       void getDataStore()
@@ -545,12 +605,15 @@ function DashboardContent() {
                         .catch(() => {});
                     }}
                     onDragStart={isGuest ? undefined : (e) => handlePostDragStart(e, post.id)}
+                    onDragOver={isGuest ? undefined : (e) => handlePostDragOver(e, post.id)}
+                    onDragLeave={isGuest ? undefined : () => handlePostDragLeave(post.id)}
+                    onDrop={isGuest ? undefined : (e) => void handlePostDrop(e, post.id)}
                     onDragEnd={isGuest ? undefined : handlePostDragEnd}
                   >
                     {!isGuest && (
                       <span
                         className="drag-handle"
-                        title="Drag onto a directory to move"
+                        title="Drag to reorder or drop onto a directory"
                         aria-hidden="true"
                       >
                         <i className="ri-draggable icon" />

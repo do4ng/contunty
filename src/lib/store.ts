@@ -16,6 +16,7 @@ import {
   saveSettings as apiSaveSettings,
   updatePost as apiUpdatePost,
   updatePostDirectory as apiUpdatePostDirectory,
+  updatePostPositions as apiUpdatePostPositions,
   uploadImageWithMeta as apiUploadImageWithMeta,
 } from './api';
 import { applyThemePreference } from './theme';
@@ -53,6 +54,7 @@ interface DataStore {
   createPost: (input: PostInput) => Promise<Post>;
   updatePost: (id: string, input: PostInput) => Promise<Post>;
   movePost: (id: string, directory: string) => Promise<void>;
+  reorderPosts: (draggedId: string, targetId: string, placement: 'before' | 'after') => Promise<void>;
   deletePost: (id: string) => Promise<void>;
   addDirectory: (name: string) => Promise<string[]>;
   renameDirectory: (oldName: string, newName: string) => Promise<string[]>;
@@ -88,6 +90,7 @@ function toSummary(post: Post): PostSummary {
     slug: post.slug,
     title: post.title,
     directory: post.directory ?? '',
+    position: post.position ?? 0,
     metadata: post.metadata ?? {},
     is_published: post.is_published,
     created_at: post.created_at,
@@ -323,7 +326,14 @@ function createDataStore(): DataStore {
   }
 
   async function createPost(input: PostInput): Promise<Post> {
-    const created = await apiCreatePost(input);
+    const minPos =
+      state.posts.length > 0
+        ? Math.min(...state.posts.map((p) => p.position ?? 0))
+        : 0;
+    const created = await apiCreatePost({
+      ...input,
+      position: input.position ?? minPos - 1,
+    });
     const summary = toSummary(created);
     const nextPosts = [summary, ...state.posts.filter((p) => p.id !== created.id)];
 
@@ -341,7 +351,10 @@ function createDataStore(): DataStore {
   async function updatePost(id: string, input: PostInput): Promise<Post> {
     const updated = await apiUpdatePost(id, input);
     const summary = toSummary(updated);
-    const nextPosts = [summary, ...state.posts.filter((p) => p.id !== id)];
+    const exists = state.posts.some((p) => p.id === id);
+    const nextPosts = exists
+      ? state.posts.map((p) => (p.id === id ? summary : p))
+      : [summary, ...state.posts];
 
     emit(
       {
@@ -352,6 +365,55 @@ function createDataStore(): DataStore {
     );
 
     return updated;
+  }
+
+  async function reorderPosts(
+    draggedId: string,
+    targetId: string,
+    placement: 'before' | 'after',
+  ): Promise<void> {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+
+    const prevPosts = state.posts;
+    const prevById = state.postsById;
+
+    const dragged = prevPosts.find((p) => p.id === draggedId);
+    if (!dragged) return;
+
+    const withoutDragged = prevPosts.filter((p) => p.id !== draggedId);
+    const targetIndex = withoutDragged.findIndex((p) => p.id === targetId);
+    if (targetIndex === -1) return;
+
+    const insertIndex = placement === 'after' ? targetIndex + 1 : targetIndex;
+    const reordered = [...withoutDragged];
+    reordered.splice(insertIndex, 0, dragged);
+
+    const changed: Array<{ id: string; position: number }> = [];
+    const nextPosts = reordered.map((post, idx) => {
+      if (post.position !== idx) {
+        changed.push({ id: post.id, position: idx });
+        return { ...post, position: idx };
+      }
+      return post;
+    });
+
+    if (changed.length === 0) return;
+
+    const nextById = { ...prevById };
+    for (const { id, position } of changed) {
+      if (nextById[id]) {
+        nextById[id] = { ...nextById[id], position };
+      }
+    }
+
+    emit({ posts: nextPosts, postsById: nextById }, true);
+
+    try {
+      await apiUpdatePostPositions(changed);
+    } catch (err) {
+      emit({ posts: prevPosts, postsById: prevById }, true);
+      throw err;
+    }
   }
 
   async function movePost(id: string, directory: string): Promise<void> {
@@ -528,6 +590,7 @@ function createDataStore(): DataStore {
     createPost,
     updatePost,
     movePost,
+    reorderPosts,
     deletePost,
     addDirectory,
     renameDirectory,
@@ -559,6 +622,7 @@ export function getDataStore(): DataStore {
         throw new Error('Client only');
       },
       movePost: async () => {},
+      reorderPosts: async () => {},
       deletePost: async () => {},
       addDirectory: async () => [],
       renameDirectory: async () => [],
@@ -642,6 +706,8 @@ export function usePosts() {
     error: state.postsError,
     refresh: () => getDataStore().loadPosts(true),
     move: (id: string, directory: string) => getDataStore().movePost(id, directory),
+    reorder: (draggedId: string, targetId: string, placement: 'before' | 'after') =>
+      getDataStore().reorderPosts(draggedId, targetId, placement),
     remove: (id: string) => getDataStore().deletePost(id),
     addDirectory: (name: string) => getDataStore().addDirectory(name),
     renameDirectory: (oldName: string, newName: string) =>

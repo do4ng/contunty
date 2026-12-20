@@ -6,6 +6,7 @@ export interface Post {
   title: string;
   content: string;
   directory: string;
+  position: number;
   metadata: PostMetadata;
   is_published: boolean;
   created_at: string;
@@ -19,6 +20,7 @@ export interface PostInput {
   slug: string;
   content: string;
   directory?: string;
+  position?: number;
   metadata: PostMetadata;
   is_published: boolean;
 }
