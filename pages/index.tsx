@@ -2,13 +2,22 @@ import React, { useMemo, useState } from 'react';
 import { Head, Link } from 'sendary/components';
 import { AppShell } from '../src/components/AppShell';
 import { MarkdownPreview } from '../src/components/MarkdownPreview';
+import { Select } from '../src/components/Select';
 import { RequireAuth, useAuth } from '../src/lib/auth';
 import { normalizeDirectoryList } from '../src/lib/api';
 import { getDataStore, usePosts, useSettings } from '../src/lib/store';
 import { formatUpdatedAt } from '../src/lib/template';
 
 type FilterMode = 'all' | 'published' | 'draft';
+type SortMode = 'custom' | 'updated' | 'newest' | 'oldest';
 type DirSelection = '__all__' | '' | string;
+
+const SORT_OPTIONS: ReadonlyArray<{ value: SortMode; label: string; icon: string }> = [
+  { value: 'custom', label: 'Custom', icon: 'ri-draggable' },
+  { value: 'updated', label: 'Updated', icon: 'ri-time-line' },
+  { value: 'newest', label: 'Newest', icon: 'ri-sort-desc' },
+  { value: 'oldest', label: 'Oldest', icon: 'ri-sort-asc' },
+];
 
 function DashboardContent() {
   const { isGuest } = useAuth();
@@ -30,6 +39,7 @@ function DashboardContent() {
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterMode>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('custom');
   const [selectedDir, setSelectedDir] = useState<DirSelection>('__all__');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -90,10 +100,35 @@ function DashboardContent() {
   }, [postsInSelectedDir]);
 
   const visiblePosts = useMemo(() => {
-    if (filter === 'published') return postsInSelectedDir.filter((p) => p.is_published);
-    if (filter === 'draft') return postsInSelectedDir.filter((p) => !p.is_published);
-    return postsInSelectedDir;
-  }, [postsInSelectedDir, filter]);
+    const filtered =
+      filter === 'published'
+        ? postsInSelectedDir.filter((p) => p.is_published)
+        : filter === 'draft'
+          ? postsInSelectedDir.filter((p) => !p.is_published)
+          : postsInSelectedDir;
+
+    if (sortMode === 'custom') {
+      return filtered;
+    }
+
+    const sorted = [...filtered];
+    if (sortMode === 'updated') {
+      sorted.sort(
+        (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
+      );
+    } else if (sortMode === 'newest') {
+      sorted.sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      );
+    } else if (sortMode === 'oldest') {
+      sorted.sort(
+        (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+      );
+    }
+    return sorted;
+  }, [postsInSelectedDir, filter, sortMode]);
+
+  const canReorder = !isGuest && sortMode === 'custom';
 
   async function handleDelete(id: string) {
     setDeletingId(id);
@@ -169,7 +204,7 @@ function DashboardContent() {
   }
 
   function handlePostDragOver(event: React.DragEvent<HTMLLIElement>, targetId: string) {
-    if (isGuest) return;
+    if (!canReorder) return;
     if (!draggingPostId && !event.dataTransfer.types.includes('text/contunty-post-id')) {
       return;
     }
@@ -191,11 +226,12 @@ function DashboardContent() {
   }
 
   function handlePostDragLeave(targetId: string) {
+    if (!canReorder) return;
     setDropTargetPost((prev) => (prev?.id === targetId ? null : prev));
   }
 
   async function handlePostDrop(event: React.DragEvent<HTMLLIElement>, targetId: string) {
-    if (isGuest) return;
+    if (!canReorder) return;
     event.preventDefault();
     const draggedId = event.dataTransfer.getData('text/contunty-post-id') || draggingPostId;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -501,14 +537,18 @@ function DashboardContent() {
           )}
 
           {!isGuest && (
-            <p className="dir-hint">Drag posts to reorder or drop onto a directory.</p>
+            <p className="dir-hint">
+              {canReorder
+                ? 'Drag posts to reorder or drop onto a directory.'
+                : 'Reordering is disabled in chronological sort. Drag onto a directory to move.'}
+            </p>
           )}
         </aside>
 
         {/* Main Posts Column */}
         <div style={{ minWidth: 0 }}>
-          {!isGuest && (
-            <div className="filter-bar">
+          <div className="filter-bar">
+            {!isGuest ? (
               <div className="tab-strip" role="tablist" aria-label="Filter posts">
                 <button
                   type="button"
@@ -538,8 +578,21 @@ function DashboardContent() {
                   Draft ({counts.draft})
                 </button>
               </div>
-            </div>
-          )}
+            ) : (
+              <div />
+            )}
+
+            <Select
+              compact
+              value={sortMode}
+              options={SORT_OPTIONS}
+              onChange={(next) => {
+                setSortMode(next as SortMode);
+                setDropTargetPost(null);
+              }}
+              ariaLabel="Sort posts"
+            />
+          </div>
 
           {error && (
             <div className="notice notice--error" role="alert" style={{ marginBottom: 16 }}>
@@ -605,15 +658,19 @@ function DashboardContent() {
                         .catch(() => {});
                     }}
                     onDragStart={isGuest ? undefined : (e) => handlePostDragStart(e, post.id)}
-                    onDragOver={isGuest ? undefined : (e) => handlePostDragOver(e, post.id)}
-                    onDragLeave={isGuest ? undefined : () => handlePostDragLeave(post.id)}
-                    onDrop={isGuest ? undefined : (e) => void handlePostDrop(e, post.id)}
+                    onDragOver={canReorder ? (e) => handlePostDragOver(e, post.id) : undefined}
+                    onDragLeave={canReorder ? () => handlePostDragLeave(post.id) : undefined}
+                    onDrop={canReorder ? (e) => void handlePostDrop(e, post.id) : undefined}
                     onDragEnd={isGuest ? undefined : handlePostDragEnd}
                   >
                     {!isGuest && (
                       <span
                         className="drag-handle"
-                        title="Drag to reorder or drop onto a directory"
+                        title={
+                          canReorder
+                            ? 'Drag to reorder or drop onto a directory'
+                            : 'Drag onto a directory to move'
+                        }
                         aria-hidden="true"
                       >
                         <i className="ri-draggable icon" />
