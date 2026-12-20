@@ -9,11 +9,11 @@ import { getDataStore, usePosts, useSettings } from '../src/lib/store';
 import { formatUpdatedAt } from '../src/lib/template';
 
 type FilterMode = 'all' | 'published' | 'draft';
-type SortMode = 'custom' | 'updated' | 'newest' | 'oldest';
+type SortMode = 'default' | 'updated' | 'newest' | 'oldest';
 type DirSelection = '__all__' | '' | string;
 
 const SORT_OPTIONS: ReadonlyArray<{ value: SortMode; label: string; icon: string }> = [
-  { value: 'custom', label: 'Custom', icon: 'ri-draggable' },
+  { value: 'default', label: 'Default', icon: 'ri-draggable' },
   { value: 'updated', label: 'Updated', icon: 'ri-time-line' },
   { value: 'newest', label: 'Newest', icon: 'ri-sort-desc' },
   { value: 'oldest', label: 'Oldest', icon: 'ri-sort-asc' },
@@ -39,7 +39,7 @@ function DashboardContent() {
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterMode>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('custom');
+  const [sortMode, setSortMode] = useState<SortMode>('default');
   const [selectedDir, setSelectedDir] = useState<DirSelection>('__all__');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -107,7 +107,7 @@ function DashboardContent() {
           ? postsInSelectedDir.filter((p) => !p.is_published)
           : postsInSelectedDir;
 
-    if (sortMode === 'custom') {
+    if (sortMode === 'default') {
       return filtered;
     }
 
@@ -128,7 +128,7 @@ function DashboardContent() {
     return sorted;
   }, [postsInSelectedDir, filter, sortMode]);
 
-  const canReorder = !isGuest && sortMode === 'custom';
+  const canReorder = !isGuest && sortMode === 'default';
 
   async function handleDelete(id: string) {
     setDeletingId(id);
