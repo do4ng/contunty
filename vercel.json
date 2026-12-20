@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "yarn build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/edit/:id",
+      "destination": "/api/ssr"
+    },
+    {
+      "source": "/_sendary/data",
+      "destination": "/api/ssr"
+    }
+  ]
+}

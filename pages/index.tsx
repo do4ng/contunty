@@ -1,0 +1,673 @@
+import React, { useMemo, useState } from 'react';
+import { Head, Link } from 'sendary/components';
+import { AppShell } from '../src/components/AppShell';
+import { MarkdownPreview } from '../src/components/MarkdownPreview';
+import { RequireAuth, useAuth } from '../src/lib/auth';
+import { normalizeDirectoryList } from '../src/lib/api';
+import { usePosts, useSettings } from '../src/lib/store';
+import { formatUpdatedAt } from '../src/lib/template';
+
+type FilterMode = 'all' | 'published' | 'draft';
+type DirSelection = '__all__' | '' | string;
+
+function DashboardContent() {
+  const { isGuest } = useAuth();
+  const {
+    posts,
+    loaded,
+    loading,
+    refreshing,
+    error: loadError,
+    refresh,
+    move,
+    remove,
+    addDirectory,
+    renameDirectory,
+    deleteDirectory,
+  } = usePosts();
+  const { settings } = useSettings(!isGuest);
+
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<FilterMode>('all');
+  const [selectedDir, setSelectedDir] = useState<DirSelection>('__all__');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  // Drag-and-drop state
+  const [draggingPostId, setDraggingPostId] = useState<string | null>(null);
+  const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
+
+  // Directory create / rename state
+  const [addingDir, setAddingDir] = useState(false);
+  const [newDirName, setNewDirName] = useState('');
+  const [renamingDir, setRenamingDir] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  // Guests only ever see published posts; drafts are strictly authenticated-only
+  const accessiblePosts = useMemo(() => {
+    return isGuest ? posts.filter((p) => p.is_published) : posts;
+  }, [posts, isGuest]);
+
+  // Merge explicitly created directories with any directory used by visible posts
+  const directories = useMemo(() => {
+    return normalizeDirectoryList([
+      ...(isGuest ? [] : settings.directories),
+      ...accessiblePosts.map((p) => p.directory).filter(Boolean),
+    ]);
+  }, [isGuest, settings.directories, accessiblePosts]);
+
+  const dirCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    let rootCount = 0;
+    for (const post of accessiblePosts) {
+      if (!post.directory) {
+        rootCount += 1;
+      } else {
+        map.set(post.directory, (map.get(post.directory) ?? 0) + 1);
+      }
+    }
+    return { all: accessiblePosts.length, root: rootCount, byDir: map };
+  }, [accessiblePosts]);
+
+  const postsInSelectedDir = useMemo(() => {
+    if (selectedDir === '__all__') return accessiblePosts;
+    return accessiblePosts.filter((p) => (p.directory || '') === selectedDir);
+  }, [accessiblePosts, selectedDir]);
+
+  const counts = useMemo(() => {
+    let published = 0;
+    let draft = 0;
+    for (const post of postsInSelectedDir) {
+      if (post.is_published) published += 1;
+      else draft += 1;
+    }
+    return { all: postsInSelectedDir.length, published, draft };
+  }, [postsInSelectedDir]);
+
+  const visiblePosts = useMemo(() => {
+    if (filter === 'published') return postsInSelectedDir.filter((p) => p.is_published);
+    if (filter === 'draft') return postsInSelectedDir.filter((p) => !p.is_published);
+    return postsInSelectedDir;
+  }, [postsInSelectedDir, filter]);
+
+  async function handleDelete(id: string) {
+    setDeletingId(id);
+    setActionError(null);
+    try {
+      await remove(id);
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete post.');
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function handleCreateDirectory(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = newDirName.trim();
+    if (!trimmed) {
+      setAddingDir(false);
+      return;
+    }
+    setActionError(null);
+    try {
+      await addDirectory(trimmed);
+      setNewDirName('');
+      setAddingDir(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to create directory.');
+    }
+  }
+
+  async function handleRenameDirectory(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!renamingDir) return;
+    const oldName = renamingDir;
+    const nextName = renameValue.trim();
+    setRenamingDir(null);
+    if (!nextName || nextName === oldName) return;
+
+    setActionError(null);
+    try {
+      await renameDirectory(oldName, nextName);
+      if (selectedDir === oldName) {
+        setSelectedDir(nextName);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to rename directory.');
+    }
+  }
+
+  async function handleDeleteDirectory(dir: string) {
+    setActionError(null);
+    try {
+      await deleteDirectory(dir);
+      if (selectedDir === dir) {
+        setSelectedDir('__all__');
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete directory.');
+    }
+  }
+
+  function handlePostDragStart(event: React.DragEvent<HTMLLIElement>, postId: string) {
+    event.dataTransfer.setData('text/contunty-post-id', postId);
+    event.dataTransfer.effectAllowed = 'move';
+    setDraggingPostId(postId);
+  }
+
+  function handlePostDragEnd() {
+    setDraggingPostId(null);
+    setDropTargetDir(null);
+  }
+
+  function handleDirDragOver(event: React.DragEvent<HTMLLIElement>, targetDir: string) {
+    if (!draggingPostId && !event.dataTransfer.types.includes('text/contunty-post-id')) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    if (dropTargetDir !== targetDir) {
+      setDropTargetDir(targetDir);
+    }
+  }
+
+  function handleDirDragLeave(targetDir: string) {
+    if (dropTargetDir === targetDir) {
+      setDropTargetDir(null);
+    }
+  }
+
+  async function handleDirDrop(event: React.DragEvent<HTMLLIElement>, targetDir: string) {
+    event.preventDefault();
+    const postId = event.dataTransfer.getData('text/contunty-post-id') || draggingPostId;
+    setDraggingPostId(null);
+    setDropTargetDir(null);
+    if (!postId) return;
+
+    const existing = posts.find((p) => p.id === postId);
+    if (existing && (existing.directory || '') === targetDir) return;
+
+    setActionError(null);
+    try {
+      await move(postId, targetDir);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to move post.');
+    }
+  }
+
+  const showInitialLoading = !loaded && loading;
+  const error = actionError || loadError;
+  const writeHref =
+    selectedDir && selectedDir !== '__all__'
+      ? `/write?dir=${encodeURIComponent(selectedDir)}`
+      : '/write';
+
+  return (
+    <>
+      <Head>
+        <title>{`${settings.site_title} - contunty`}</title>
+      </Head>
+      <AppShell siteTitle={settings.site_title}>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">
+            {selectedDir === '__all__'
+              ? 'Posts'
+              : selectedDir === ''
+                ? 'Root'
+                : selectedDir}
+          </h1>
+          <p className="page-subtitle">
+            {showInitialLoading ? (
+              <span className="loading-inline">
+                <span className="spinner spinner--sm" aria-hidden="true" />
+                <span>Loading posts…</span>
+              </span>
+            ) : isGuest ? (
+              <>
+                {counts.published} published{' '}
+                {counts.published === 1 ? 'post' : 'posts'} · Read-only guest view
+              </>
+            ) : (
+              <>
+                {counts.all} {counts.all === 1 ? 'entry' : 'entries'} · {counts.published}{' '}
+                published, {counts.draft} draft
+              </>
+            )}
+          </p>
+        </div>
+
+        <div className="post-row-actions">
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={refreshing || showInitialLoading}
+            onClick={() => void refresh().catch(() => {})}
+            title="Refresh posts from Supabase"
+          >
+            {refreshing ? (
+              <span className="loading-inline">
+                <span className="spinner spinner--sm" aria-hidden="true" />
+                <span>Syncing</span>
+              </span>
+            ) : (
+              <>
+                <i className="ri-refresh-line icon" aria-hidden="true" />
+                <span>Refresh</span>
+              </>
+            )}
+          </button>
+          {!isGuest && (
+            <Link href={writeHref} className="btn btn--primary">
+              <i className="ri-add-line icon" aria-hidden="true" />
+              <span>New post</span>
+            </Link>
+          )}
+        </div>
+      </div>
+
+      {settings.site_intro && (
+        <section className="site-intro" aria-label="Introduction">
+          <MarkdownPreview content={settings.site_intro} />
+        </section>
+      )}
+
+      <div className="dashboard-layout">
+        {/* Directory Sidebar */}
+        <aside className="dir-sidebar" aria-label="Directories">
+          <div className="dir-header">
+            <span className="dir-heading">Directories</span>
+            {!isGuest && (
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                style={{ height: 22, padding: '0 4px' }}
+                onClick={() => setAddingDir((prev) => !prev)}
+                title="New directory"
+                aria-label="New directory"
+              >
+                <i className="ri-folder-add-line icon icon--sm" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <ul className="dir-list">
+            <li
+              className={`dir-item${selectedDir === '__all__' ? ' dir-item--active' : ''}`}
+            >
+              <button
+                type="button"
+                className="dir-item-btn"
+                onClick={() => setSelectedDir('__all__')}
+              >
+                <i className="ri-stack-line icon icon--sm" aria-hidden="true" />
+                <span className="dir-item-name">All posts</span>
+              </button>
+              <span className="dir-count">{dirCounts.all}</span>
+            </li>
+
+            <li
+              className={`dir-item${selectedDir === '' ? ' dir-item--active' : ''}${
+                dropTargetDir === '' ? ' dir-item--drop' : ''
+              }`}
+              onDragOver={(e) => handleDirDragOver(e, '')}
+              onDragLeave={() => handleDirDragLeave('')}
+              onDrop={(e) => void handleDirDrop(e, '')}
+            >
+              <button
+                type="button"
+                className="dir-item-btn"
+                onClick={() => setSelectedDir('')}
+              >
+                <i className="ri-inbox-line icon icon--sm" aria-hidden="true" />
+                <span className="dir-item-name">Root</span>
+              </button>
+              <span className="dir-count">{dirCounts.root}</span>
+            </li>
+
+            {directories.map((dir) => {
+              const isActive = selectedDir === dir;
+              const isDropTarget = dropTargetDir === dir;
+              const isRenaming = renamingDir === dir;
+
+              if (isRenaming) {
+                return (
+                  <li key={dir}>
+                    <form className="dir-inline-form" onSubmit={handleRenameDirectory}>
+                      <input
+                        type="text"
+                        className="dir-inline-input"
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') setRenamingDir(null);
+                        }}
+                        autoFocus
+                        aria-label="Rename directory"
+                      />
+                      <button
+                        type="submit"
+                        className="btn btn--ghost btn--sm"
+                        style={{ padding: '0 4px', height: 26 }}
+                        aria-label="Save name"
+                      >
+                        <i className="ri-check-line icon icon--sm" aria-hidden="true" />
+                      </button>
+                    </form>
+                  </li>
+                );
+              }
+
+              return (
+                <li
+                  key={dir}
+                  className={`dir-item${isActive ? ' dir-item--active' : ''}${
+                    isDropTarget ? ' dir-item--drop' : ''
+                  }`}
+                  onDragOver={(e) => handleDirDragOver(e, dir)}
+                  onDragLeave={() => handleDirDragLeave(dir)}
+                  onDrop={(e) => void handleDirDrop(e, dir)}
+                >
+                  <button
+                    type="button"
+                    className="dir-item-btn"
+                    onClick={() => setSelectedDir(dir)}
+                    title={dir}
+                  >
+                    <i
+                      className={`${
+                        isActive || isDropTarget ? 'ri-folder-open-line' : 'ri-folder-line'
+                      } icon icon--sm`}
+                      aria-hidden="true"
+                    />
+                    <span className="dir-item-name">{dir}</span>
+                  </button>
+
+                  <span className="dir-item-right">
+                    {!isGuest && (
+                      <>
+                        <button
+                          type="button"
+                          className="dir-action-btn"
+                          onClick={() => {
+                            setRenamingDir(dir);
+                            setRenameValue(dir);
+                          }}
+                          title="Rename directory"
+                          aria-label={`Rename ${dir}`}
+                        >
+                          <i className="ri-edit-line icon icon--sm" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="dir-action-btn"
+                          onClick={() => void handleDeleteDirectory(dir)}
+                          title="Remove directory (moves posts to Root)"
+                          aria-label={`Remove ${dir}`}
+                        >
+                          <i className="ri-close-line icon icon--sm" aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+                    <span className="dir-count">{dirCounts.byDir.get(dir) ?? 0}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+
+          {!isGuest && addingDir && (
+            <form className="dir-inline-form" onSubmit={handleCreateDirectory}>
+              <input
+                type="text"
+                className="dir-inline-input"
+                placeholder="e.g. notes or dev/react"
+                value={newDirName}
+                onChange={(e) => setNewDirName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setAddingDir(false);
+                    setNewDirName('');
+                  }
+                }}
+                autoFocus
+                aria-label="New directory name"
+              />
+              <button
+                type="submit"
+                className="btn btn--ghost btn--sm"
+                style={{ padding: '0 4px', height: 26 }}
+                aria-label="Create directory"
+              >
+                <i className="ri-check-line icon icon--sm" aria-hidden="true" />
+              </button>
+            </form>
+          )}
+
+          {!isGuest && (
+            <p className="dir-hint">Drag any post onto a directory to move it.</p>
+          )}
+        </aside>
+
+        {/* Main Posts Column */}
+        <div style={{ minWidth: 0 }}>
+          {!isGuest && (
+            <div className="filter-bar">
+              <div className="tab-strip" role="tablist" aria-label="Filter posts">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === 'all'}
+                  className={`tab-btn${filter === 'all' ? ' tab-btn--active' : ''}`}
+                  onClick={() => setFilter('all')}
+                >
+                  All ({counts.all})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === 'published'}
+                  className={`tab-btn${filter === 'published' ? ' tab-btn--active' : ''}`}
+                  onClick={() => setFilter('published')}
+                >
+                  Published ({counts.published})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === 'draft'}
+                  className={`tab-btn${filter === 'draft' ? ' tab-btn--active' : ''}`}
+                  onClick={() => setFilter('draft')}
+                >
+                  Draft ({counts.draft})
+                </button>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className="notice notice--error" role="alert" style={{ marginBottom: 16 }}>
+              {error}
+            </div>
+          )}
+
+          {showInitialLoading ? (
+            <ul className="post-list" aria-busy="true" aria-label="Loading posts">
+              {[62, 44, 54, 38].map((titleWidth, index) => (
+                <li key={index} className="post-row">
+                  <div className="post-row-main">
+                    <div
+                      className="ghost-block ghost-title"
+                      style={{ width: `${titleWidth}%` }}
+                    />
+                    <div className="post-row-meta">
+                      <span className="ghost-block ghost-meta" />
+                    </div>
+                  </div>
+                  <div className="post-row-actions">
+                    <span className="ghost-block ghost-action" />
+                    <span className="ghost-block ghost-action" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : visiblePosts.length === 0 ? (
+            <div className="empty-state">
+              <p>
+                {posts.length === 0
+                  ? 'No posts yet.'
+                  : 'No posts in this directory or filter.'}
+              </p>
+              {!isGuest && (
+                <Link href={writeHref} className="btn btn--primary">
+                  <i className="ri-add-line icon" aria-hidden="true" />
+                  <span>{posts.length === 0 ? 'Write your first post' : 'New post here'}</span>
+                </Link>
+              )}
+            </div>
+          ) : (
+            <ul className="post-list">
+              {visiblePosts.map((post) => {
+                const isConfirming = confirmDeleteId === post.id;
+                const isDeleting = deletingId === post.id;
+                const isDragging = draggingPostId === post.id;
+
+                return (
+                  <li
+                    key={post.id}
+                    className={`post-row${isDragging ? ' post-row--dragging' : ''}`}
+                    draggable={!isGuest}
+                    onDragStart={isGuest ? undefined : (e) => handlePostDragStart(e, post.id)}
+                    onDragEnd={isGuest ? undefined : handlePostDragEnd}
+                  >
+                    {!isGuest && (
+                      <span
+                        className="drag-handle"
+                        title="Drag onto a directory to move"
+                        aria-hidden="true"
+                      >
+                        <i className="ri-draggable icon" />
+                      </span>
+                    )}
+
+                    <div className="post-row-main">
+                      <Link href={`/edit/${post.id}`} className="post-row-title">
+                        {post.title}
+                      </Link>
+                      <div className="post-row-meta">
+                        <span
+                          className={`status-label ${
+                            post.is_published
+                              ? 'status-label--published'
+                              : 'status-label--draft'
+                          }`}
+                        >
+                          <span className="status-dot" aria-hidden="true" />
+                          {post.is_published ? 'Published' : 'Draft'}
+                        </span>
+                        {selectedDir === '__all__' && post.directory && (
+                          <>
+                            <span className="meta-sep" aria-hidden="true">
+                              /
+                            </span>
+                            <span className="dir-badge">
+                              <i className="ri-folder-line icon icon--sm" aria-hidden="true" />
+                              <span>{post.directory}</span>
+                            </span>
+                          </>
+                        )}
+                        <span className="meta-sep" aria-hidden="true">
+                          /
+                        </span>
+                        <span className="mono-slug">{post.slug}</span>
+                        <span className="meta-sep" aria-hidden="true">
+                          /
+                        </span>
+                        <time dateTime={post.updated_at}>
+                          {formatUpdatedAt(post.updated_at)}
+                        </time>
+                      </div>
+                    </div>
+
+                    <div className="post-row-actions">
+                      {isGuest ? (
+                        <Link href={`/edit/${post.id}`} className="btn btn--sm">
+                          <i className="ri-eye-line icon icon--sm" aria-hidden="true" />
+                          <span>Read</span>
+                        </Link>
+                      ) : isConfirming ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn--danger btn--sm"
+                            disabled={isDeleting}
+                            onClick={() => void handleDelete(post.id)}
+                          >
+                            <i className="ri-check-line icon icon--sm" aria-hidden="true" />
+                            <span>{isDeleting ? 'Deleting…' : 'Confirm'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            <i className="ri-close-line icon icon--sm" aria-hidden="true" />
+                            <span>Cancel</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {post.is_published && settings.site_url && (
+                            <a
+                              href={`${settings.site_url}/${post.slug}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn--ghost btn--sm"
+                            >
+                              <i
+                                className="ri-external-link-line icon icon--sm"
+                                aria-hidden="true"
+                              />
+                              <span>View</span>
+                            </a>
+                          )}
+                          <Link href={`/edit/${post.id}`} className="btn btn--sm">
+                            <i className="ri-edit-line icon icon--sm" aria-hidden="true" />
+                            <span>Edit</span>
+                          </Link>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            onClick={() => setConfirmDeleteId(post.id)}
+                          >
+                            <i
+                              className="ri-delete-bin-line icon icon--sm"
+                              aria-hidden="true"
+                            />
+                            <span>Delete</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+    </AppShell>
+    </>
+  );
+}
+
+export default function IndexPage() {
+  return (
+    <RequireAuth allowGuest>
+      <DashboardContent />
+    </RequireAuth>
+  );
+}

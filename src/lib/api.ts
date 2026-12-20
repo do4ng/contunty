@@ -1,0 +1,635 @@
+import { getSupabaseClient } from './supabase';
+import {
+  DEFAULT_TITLE_TEMPLATE,
+  formatDateYYYYMMDD,
+  generateRandomToken,
+  generateSlug,
+} from './template';
+import type {
+  AppSettings,
+  DefaultPublishStatus,
+  EditorDefaultView,
+  MetadataFieldSchema,
+  MetadataFieldType,
+  Post,
+  PostInput,
+  PostMetadata,
+  PostSummary,
+  PrettierProseWrap,
+  StorageImage,
+  ThemePreference,
+} from '../types/database';
+
+export const TITLE_TEMPLATE_KEY = 'title_template';
+export const IMAGE_STORAGE_BUCKET = 'images';
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  title_template: DEFAULT_TITLE_TEMPLATE,
+  default_content: '',
+  default_publish_status: 'draft',
+  editor_default_view: 'split',
+  editor_font_size: 14,
+  editor_tab_size: 2,
+  editor_highlight: true,
+  editor_format_on_save: true,
+  editor_theme: 'system',
+  prettier_prose_wrap: 'preserve',
+  prettier_print_width: 80,
+  prettier_single_quote: false,
+  metadata_schema: [],
+  directories: [],
+  guest_cms_access: false,
+  public_drafts_enabled: false,
+  site_title: 'contunty',
+  site_intro: '',
+  site_url: '',
+};
+
+export function normalizeDirectoryName(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\/+/g, '/');
+}
+
+export function normalizeDirectoryList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = normalizeDirectoryName(item);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    list.push(cleaned);
+  }
+  return list.sort((a, b) => a.localeCompare(b));
+}
+
+const VALID_FIELD_TYPES = new Set<MetadataFieldType>([
+  'text',
+  'textarea',
+  'url',
+  'date',
+  'boolean',
+]);
+
+export function normalizeMetadataSchema(raw: unknown): MetadataFieldSchema[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: MetadataFieldSchema[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const key = typeof obj.key === 'string' ? obj.key.trim() : '';
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+
+    const rawType = typeof obj.type === 'string' ? (obj.type as MetadataFieldType) : 'text';
+    const type: MetadataFieldType = VALID_FIELD_TYPES.has(rawType) ? rawType : 'text';
+
+    result.push({
+      key,
+      label: typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined,
+      type,
+      defaultValue:
+        typeof obj.defaultValue === 'string' && obj.defaultValue.length > 0
+          ? obj.defaultValue
+          : undefined,
+      required: Boolean(obj.required),
+      placeholder:
+        typeof obj.placeholder === 'string' && obj.placeholder.trim()
+          ? obj.placeholder.trim()
+          : undefined,
+    });
+  }
+
+  return result;
+}
+
+function normalizeMetadata(raw: unknown): PostMetadata {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result: PostMetadata = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!key) continue;
+    if (v === null || v === undefined) continue;
+    result[key] = typeof v === 'string' ? v : String(v);
+  }
+  return result;
+}
+
+export async function listPosts(): Promise<PostSummary[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('posts')
+    .select('id, slug, title, directory, metadata, is_published, created_at, updated_at')
+    .order('updated_at', { ascending: false });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (data ?? []).map((row) => ({
+    ...(row as Omit<PostSummary, 'metadata' | 'directory'>),
+    directory: normalizeDirectoryName(
+      typeof (row as { directory?: unknown }).directory === 'string'
+        ? ((row as { directory?: string }).directory ?? '')
+        : '',
+    ),
+    metadata: normalizeMetadata((row as { metadata?: unknown }).metadata),
+  }));
+}
+
+export async function getPostById(id: string): Promise<Post | null> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('posts')
+    .select('id, slug, title, content, directory, metadata, is_published, created_at, updated_at')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (!data) return null;
+
+  return {
+    ...(data as Omit<Post, 'metadata' | 'directory'>),
+    directory: normalizeDirectoryName(
+      typeof (data as { directory?: unknown }).directory === 'string'
+        ? ((data as { directory?: string }).directory ?? '')
+        : '',
+    ),
+    metadata: normalizeMetadata((data as { metadata?: unknown }).metadata),
+  };
+}
+
+export async function createPost(input: PostInput): Promise<Post> {
+  const supabase = getSupabaseClient();
+  const title = input.title.trim();
+  const slug = input.slug.trim() || generateSlug(title);
+  const directory = normalizeDirectoryName(input.directory ?? '');
+  const metadata = normalizeMetadata(input.metadata);
+
+  const { data, error } = await supabase
+    .from('posts')
+    .insert({
+      title,
+      slug,
+      content: input.content,
+      directory,
+      metadata,
+      is_published: input.is_published,
+    })
+    .select('id, slug, title, content, directory, metadata, is_published, created_at, updated_at')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error(`Slug "${slug}" is already in use. Choose a different slug.`);
+    }
+    throw new Error(error.message);
+  }
+
+  return {
+    ...(data as Omit<Post, 'metadata' | 'directory'>),
+    directory: normalizeDirectoryName(
+      typeof (data as { directory?: unknown }).directory === 'string'
+        ? ((data as { directory?: string }).directory ?? '')
+        : '',
+    ),
+    metadata: normalizeMetadata((data as { metadata?: unknown }).metadata),
+  };
+}
+
+export async function updatePost(id: string, input: PostInput): Promise<Post> {
+  const supabase = getSupabaseClient();
+  const title = input.title.trim();
+  const slug = input.slug.trim() || generateSlug(title);
+  const directory = normalizeDirectoryName(input.directory ?? '');
+  const metadata = normalizeMetadata(input.metadata);
+
+  const { data, error } = await supabase
+    .from('posts')
+    .update({
+      title,
+      slug,
+      content: input.content,
+      directory,
+      metadata,
+      is_published: input.is_published,
+    })
+    .eq('id', id)
+    .select('id, slug, title, content, directory, metadata, is_published, created_at, updated_at')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error(`Slug "${slug}" is already in use. Choose a different slug.`);
+    }
+    throw new Error(error.message);
+  }
+
+  return {
+    ...(data as Omit<Post, 'metadata' | 'directory'>),
+    directory: normalizeDirectoryName(
+      typeof (data as { directory?: unknown }).directory === 'string'
+        ? ((data as { directory?: string }).directory ?? '')
+        : '',
+    ),
+    metadata: normalizeMetadata((data as { metadata?: unknown }).metadata),
+  };
+}
+
+export async function updatePostDirectory(id: string, directory: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const normalized = normalizeDirectoryName(directory);
+  const { error } = await supabase
+    .from('posts')
+    .update({ directory: normalized })
+    .eq('id', id);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export async function renamePostsDirectory(
+  oldDirectory: string,
+  newDirectory: string,
+): Promise<void> {
+  const supabase = getSupabaseClient();
+  const from = normalizeDirectoryName(oldDirectory);
+  const to = normalizeDirectoryName(newDirectory);
+  if (!from || from === to) return;
+
+  const { error } = await supabase
+    .from('posts')
+    .update({ directory: to })
+    .eq('directory', from);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export async function saveDirectories(directories: string[]): Promise<string[]> {
+  const supabase = getSupabaseClient();
+  const normalized = normalizeDirectoryList(directories);
+
+  const { error } = await supabase
+    .from('settings')
+    .upsert({ key: 'directories', value: JSON.stringify(normalized) }, { onConflict: 'key' });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return normalized;
+}
+
+export async function deletePost(id: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('posts').delete().eq('id', id);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+export async function getSettings(): Promise<AppSettings> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.from('settings').select('key, value');
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  const map = new Map<string, string>();
+  for (const row of data ?? []) {
+    if (typeof row.key === 'string' && typeof row.value === 'string') {
+      map.set(row.key, row.value);
+    }
+  }
+
+  const rawPublish = map.get('default_publish_status');
+  const default_publish_status: DefaultPublishStatus =
+    rawPublish === 'published' ? 'published' : 'draft';
+
+  const rawView = map.get('editor_default_view');
+  const editor_default_view: EditorDefaultView =
+    rawView === 'write' || rawView === 'preview' || rawView === 'split'
+      ? rawView
+      : DEFAULT_SETTINGS.editor_default_view;
+
+  const parsedFontSize = Number(map.get('editor_font_size'));
+  const editor_font_size =
+    Number.isFinite(parsedFontSize) && parsedFontSize >= 12 && parsedFontSize <= 20
+      ? parsedFontSize
+      : DEFAULT_SETTINGS.editor_font_size;
+
+  const parsedTabSize = Number(map.get('editor_tab_size'));
+  const editor_tab_size: 2 | 4 = parsedTabSize === 4 ? 4 : 2;
+
+  const rawHighlight = map.get('editor_highlight');
+  const editor_highlight =
+    rawHighlight === 'false' ? false : DEFAULT_SETTINGS.editor_highlight;
+
+  const rawFormatOnSave = map.get('editor_format_on_save');
+  const editor_format_on_save =
+    rawFormatOnSave === 'false' ? false : DEFAULT_SETTINGS.editor_format_on_save;
+
+  const rawTheme = map.get('editor_theme');
+  const editor_theme: ThemePreference =
+    rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'system'
+      ? rawTheme
+      : DEFAULT_SETTINGS.editor_theme;
+
+  const rawProseWrap = map.get('prettier_prose_wrap');
+  const prettier_prose_wrap: PrettierProseWrap =
+    rawProseWrap === 'always' || rawProseWrap === 'never' || rawProseWrap === 'preserve'
+      ? rawProseWrap
+      : DEFAULT_SETTINGS.prettier_prose_wrap;
+
+  const parsedPrintWidth = Number(map.get('prettier_print_width'));
+  const prettier_print_width: 80 | 100 | 120 =
+    parsedPrintWidth === 100 || parsedPrintWidth === 120 ? parsedPrintWidth : 80;
+
+  const rawSingleQuote = map.get('prettier_single_quote');
+  const prettier_single_quote =
+    rawSingleQuote === 'true' ? true : DEFAULT_SETTINGS.prettier_single_quote;
+
+  let metadata_schema: MetadataFieldSchema[] = [];
+  const rawSchema = map.get('metadata_schema');
+  if (rawSchema) {
+    try {
+      metadata_schema = normalizeMetadataSchema(JSON.parse(rawSchema));
+    } catch {
+      metadata_schema = [];
+    }
+  }
+
+  let directories: string[] = [];
+  const rawDirs = map.get('directories');
+  if (rawDirs) {
+    try {
+      directories = normalizeDirectoryList(JSON.parse(rawDirs));
+    } catch {
+      directories = [];
+    }
+  }
+
+  const rawGuestCms = map.get('guest_cms_access');
+  const guest_cms_access =
+    rawGuestCms === 'true' ? true : DEFAULT_SETTINGS.guest_cms_access;
+
+  const rawPublicDrafts = map.get('public_drafts_enabled');
+  const public_drafts_enabled =
+    rawPublicDrafts === 'true' ? true : DEFAULT_SETTINGS.public_drafts_enabled;
+
+  return {
+    title_template: map.get('title_template')?.trim() || DEFAULT_SETTINGS.title_template,
+    default_content: map.get('default_content') ?? DEFAULT_SETTINGS.default_content,
+    default_publish_status,
+    editor_default_view,
+    editor_font_size,
+    editor_tab_size,
+    editor_highlight,
+    editor_format_on_save,
+    editor_theme,
+    prettier_prose_wrap,
+    prettier_print_width,
+    prettier_single_quote,
+    metadata_schema,
+    directories,
+    guest_cms_access,
+    public_drafts_enabled,
+    site_title: map.get('site_title')?.trim() || DEFAULT_SETTINGS.site_title,
+    site_intro: map.get('site_intro') ?? '',
+    site_url: map.get('site_url')?.trim().replace(/\/+$/, '') ?? '',
+  };
+}
+
+export async function getPublicSiteInfo(): Promise<{
+  site_title: string;
+  site_intro: string;
+}> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_public_site_info');
+
+  if (error || !data || typeof data !== 'object') {
+    return { site_title: DEFAULT_SETTINGS.site_title, site_intro: '' };
+  }
+
+  const info = data as { site_title?: unknown; site_intro?: unknown };
+  return {
+    site_title:
+      typeof info.site_title === 'string' && info.site_title.trim()
+        ? info.site_title.trim()
+        : DEFAULT_SETTINGS.site_title,
+    site_intro: typeof info.site_intro === 'string' ? info.site_intro : '',
+  };
+}
+
+export async function saveSettings(next: AppSettings): Promise<AppSettings> {
+  const supabase = getSupabaseClient();
+  const normalizedSchema = normalizeMetadataSchema(next.metadata_schema);
+  const normalizedDirectories = normalizeDirectoryList(next.directories);
+  const normalized: AppSettings = {
+    title_template: next.title_template.trim() || DEFAULT_SETTINGS.title_template,
+    default_content: next.default_content,
+    default_publish_status:
+      next.default_publish_status === 'published' ? 'published' : 'draft',
+    editor_default_view: next.editor_default_view,
+    editor_font_size: Math.min(20, Math.max(12, Math.round(next.editor_font_size))),
+    editor_tab_size: next.editor_tab_size === 4 ? 4 : 2,
+    editor_highlight: Boolean(next.editor_highlight),
+    editor_format_on_save: Boolean(next.editor_format_on_save),
+    editor_theme:
+      next.editor_theme === 'light' || next.editor_theme === 'dark'
+        ? next.editor_theme
+        : 'system',
+    prettier_prose_wrap: next.prettier_prose_wrap,
+    prettier_print_width:
+      next.prettier_print_width === 100 || next.prettier_print_width === 120
+        ? next.prettier_print_width
+        : 80,
+    prettier_single_quote: Boolean(next.prettier_single_quote),
+    metadata_schema: normalizedSchema,
+    directories: normalizedDirectories,
+    guest_cms_access: Boolean(next.guest_cms_access),
+    public_drafts_enabled: Boolean(next.public_drafts_enabled),
+    site_title: next.site_title.trim() || DEFAULT_SETTINGS.site_title,
+    site_intro: next.site_intro.trim(),
+    site_url: next.site_url.trim().replace(/\/+$/, ''),
+  };
+
+  const rows = [
+    { key: 'title_template', value: normalized.title_template },
+    { key: 'default_content', value: normalized.default_content },
+    { key: 'default_publish_status', value: normalized.default_publish_status },
+    { key: 'editor_default_view', value: normalized.editor_default_view },
+    { key: 'editor_font_size', value: String(normalized.editor_font_size) },
+    { key: 'editor_tab_size', value: String(normalized.editor_tab_size) },
+    { key: 'editor_highlight', value: String(normalized.editor_highlight) },
+    { key: 'editor_format_on_save', value: String(normalized.editor_format_on_save) },
+    { key: 'editor_theme', value: normalized.editor_theme },
+    { key: 'prettier_prose_wrap', value: normalized.prettier_prose_wrap },
+    { key: 'prettier_print_width', value: String(normalized.prettier_print_width) },
+    { key: 'prettier_single_quote', value: String(normalized.prettier_single_quote) },
+    { key: 'metadata_schema', value: JSON.stringify(normalizedSchema) },
+    { key: 'directories', value: JSON.stringify(normalizedDirectories) },
+    { key: 'guest_cms_access', value: String(normalized.guest_cms_access) },
+    { key: 'public_drafts_enabled', value: String(normalized.public_drafts_enabled) },
+    { key: 'site_title', value: normalized.site_title },
+    { key: 'site_intro', value: normalized.site_intro },
+    { key: 'site_url', value: normalized.site_url },
+  ];
+
+  const { error } = await supabase
+    .from('settings')
+    .upsert(rows, { onConflict: 'key' });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return normalized;
+}
+
+export async function getTitleTemplate(): Promise<string> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('settings')
+    .select('value')
+    .eq('key', TITLE_TEMPLATE_KEY)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (data && typeof data.value === 'string' && data.value.trim().length > 0) {
+    return data.value;
+  }
+
+  return DEFAULT_TITLE_TEMPLATE;
+}
+
+export async function saveTitleTemplate(template: string): Promise<string> {
+  const supabase = getSupabaseClient();
+  const value = template.trim() || DEFAULT_TITLE_TEMPLATE;
+
+  const { error } = await supabase
+    .from('settings')
+    .upsert({ key: TITLE_TEMPLATE_KEY, value }, { onConflict: 'key' });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return value;
+}
+
+export async function uploadImageWithMeta(file: File): Promise<StorageImage> {
+  const supabase = getSupabaseClient();
+  const extMatch = /\.([a-zA-Z0-9]+)$/.exec(file.name);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'png';
+  const datePath = formatDateYYYYMMDD().replace(/-/g, '/');
+  const name = `${Date.now()}-${generateRandomToken(6)}.${ext}`;
+  const filePath = `${datePath}/${name}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(IMAGE_STORAGE_BUCKET)
+    .upload(filePath, file, {
+      cacheControl: '31536000',
+      upsert: false,
+      contentType: file.type || undefined,
+    });
+
+  if (uploadError) {
+    throw new Error(
+      `Image upload failed (${uploadError.message}). Make sure the "${IMAGE_STORAGE_BUCKET}" Storage bucket exists in Supabase.`,
+    );
+  }
+
+  const { data } = supabase.storage.from(IMAGE_STORAGE_BUCKET).getPublicUrl(filePath);
+  return {
+    path: filePath,
+    name,
+    publicUrl: data.publicUrl,
+    size: file.size,
+    createdAt: new Date().toISOString(),
+    mimeType: file.type || undefined,
+  };
+}
+
+export async function uploadImage(file: File): Promise<string> {
+  const uploaded = await uploadImageWithMeta(file);
+  return uploaded.publicUrl;
+}
+
+export async function listImages(): Promise<StorageImage[]> {
+  const supabase = getSupabaseClient();
+  const bucket = supabase.storage.from(IMAGE_STORAGE_BUCKET);
+  const results: StorageImage[] = [];
+
+  async function walk(prefix: string, depth: number) {
+    if (depth > 4) return;
+    const { data, error } = await bucket.list(prefix, {
+      limit: 100,
+      sortBy: { column: 'created_at', order: 'desc' },
+    });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const folderWalks: Promise<void>[] = [];
+
+    for (const item of data ?? []) {
+      if (!item.name || item.name === '.emptyFolderPlaceholder') continue;
+      const fullPath = prefix ? `${prefix}/${item.name}` : item.name;
+      const isFolder = item.id === null || !item.metadata;
+
+      if (isFolder) {
+        folderWalks.push(walk(fullPath, depth + 1));
+      } else {
+        const { data: urlData } = bucket.getPublicUrl(fullPath);
+        const meta = item.metadata as { size?: number; mimetype?: string } | undefined;
+        results.push({
+          path: fullPath,
+          name: item.name,
+          publicUrl: urlData.publicUrl,
+          size: typeof meta?.size === 'number' ? meta.size : 0,
+          createdAt: item.created_at || item.updated_at || new Date(0).toISOString(),
+          mimeType: meta?.mimetype,
+        });
+      }
+    }
+
+    if (folderWalks.length > 0) {
+      await Promise.all(folderWalks);
+    }
+  }
+
+  await walk('', 0);
+
+  return results.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+}
+
+export async function deleteImage(path: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.storage.from(IMAGE_STORAGE_BUCKET).remove([path]);
+  if (error) {
+    throw new Error(error.message);
+  }
+}
