@@ -428,6 +428,32 @@ button:disabled {
   color: var(--ink-muted);
 }
 
+.login-guest-wrap {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.login-footer {
+  margin: 32px 0 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.login-footer-link {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+  transition: text-decoration-color 120ms ease;
+}
+
+.login-footer-link:hover {
+  text-decoration-color: var(--ink);
+}
+
 .form-stack {
   display: flex;
   flex-direction: column;

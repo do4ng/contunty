@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Head } from 'sendary/components';
+import { Head, Link } from 'sendary/components';
 import { useRouter } from '$sendary-router';
 import { useAuth } from '../src/lib/auth';
 
 export default function LoginPage() {
-  const { session, loading, configured, signIn } = useAuth();
+  const { session, guestAccess, loading, configured, signIn } = useAuth();
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -116,6 +116,27 @@ export default function LoginPage() {
               )}
             </button>
           </form>
+
+          {guestAccess && (
+            <div className="login-guest-wrap">
+              <Link href="/" className="btn" style={{ width: '100%', height: 38 }}>
+                <i className="ri-eye-line icon" aria-hidden="true" />
+                <span>View as guest</span>
+              </Link>
+            </div>
+          )}
+
+          <p className="login-footer">
+            Made with ✨{' '}
+            <a
+              href="https://github.com/do4ng/contunty"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="login-footer-link"
+            >
+              contunty.
+            </a>
+          </p>
         </div>
       </div>
     </>
