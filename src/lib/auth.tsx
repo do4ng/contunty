@@ -123,13 +123,22 @@ function createAuthStore(): AuthStore {
     const supabase = getSupabaseClient();
 
     supabase.auth.onAuthStateChange((event, nextSession) => {
+      const wasSignedOut = !state.session;
       syncAccessTokenCookie(nextSession?.access_token ?? null, nextSession?.expires_at);
       if (event === 'SIGNED_OUT') {
         clearDataStore();
+      } else if (event === 'SIGNED_IN' && wasSignedOut && nextSession) {
+        void getDataStore()
+          .loadPosts(true)
+          .catch(() => {});
+        void getDataStore()
+          .loadSettings(true)
+          .catch(() => {});
       }
       emit({
         session: nextSession,
         user: nextSession?.user ?? null,
+        ...(nextSession ? { guestAccess: false } : {}),
       });
     });
 
@@ -159,10 +168,10 @@ function createAuthStore(): AuthStore {
 
         if (existingSession) {
           void getDataStore()
-            .loadPosts()
+            .loadPosts(cachedGuestAccess)
             .catch(() => {});
           void getDataStore()
-            .loadSettings()
+            .loadSettings(cachedGuestAccess)
             .catch(() => {});
 
           emit({
@@ -222,6 +231,13 @@ function createAuthStore(): AuthStore {
       user: data.session?.user ?? null,
       guestAccess: false,
     });
+    // Force-sync posts (including drafts) and full settings so guest cache is replaced
+    void getDataStore()
+      .loadPosts(true)
+      .catch(() => {});
+    void getDataStore()
+      .loadSettings(true)
+      .catch(() => {});
     return { error: null };
   }
 
