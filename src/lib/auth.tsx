@@ -32,7 +32,29 @@ const SERVER_SNAPSHOT: AuthState = {
   configured: isSupabaseConfigured(),
 };
 
+export const ACCESS_TOKEN_COOKIE = 'contunty_access_token';
 const GUEST_ACCESS_CACHE_KEY = 'contunty_guest_access';
+
+export interface ServerAuthState {
+  isAuthenticated: boolean;
+  guestAccess: boolean;
+}
+
+function syncAccessTokenCookie(token: string | null, expiresAt?: number): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+  if (!token) {
+    document.cookie = `${ACCESS_TOKEN_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+    return;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const maxAge =
+    typeof expiresAt === 'number' && expiresAt > nowSec ? expiresAt - nowSec : 3600;
+  document.cookie = `${ACCESS_TOKEN_COOKIE}=${encodeURIComponent(
+    token,
+  )}; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`;
+}
 
 function readCachedGuestAccess(): boolean {
   if (typeof window === 'undefined') return false;
@@ -101,6 +123,7 @@ function createAuthStore(): AuthStore {
     const supabase = getSupabaseClient();
 
     supabase.auth.onAuthStateChange((event, nextSession) => {
+      syncAccessTokenCookie(nextSession?.access_token ?? null, nextSession?.expires_at);
       if (event === 'SIGNED_OUT') {
         clearDataStore();
       }
@@ -129,6 +152,10 @@ function createAuthStore(): AuthStore {
         ]);
 
         const existingSession = sessionRes.data.session;
+        syncAccessTokenCookie(
+          existingSession?.access_token ?? null,
+          existingSession?.expires_at,
+        );
 
         if (existingSession) {
           void getDataStore()
@@ -189,6 +216,7 @@ function createAuthStore(): AuthStore {
       return { error: error.message };
     }
 
+    syncAccessTokenCookie(data.session?.access_token ?? null, data.session?.expires_at);
     emit({
       session: data.session,
       user: data.session?.user ?? null,
@@ -201,6 +229,7 @@ function createAuthStore(): AuthStore {
     if (!configured) return;
     const supabase = getSupabaseClient();
     await supabase.auth.signOut();
+    syncAccessTokenCookie(null);
     clearDataStore();
     const guestAllowed = await checkGuestAccess();
     emit({ session: null, user: null, guestAccess: guestAllowed });
@@ -266,21 +295,27 @@ export function useAuth() {
 
 export function RequireAuth({
   allowGuest = false,
+  initialAuth,
   children,
 }: {
   allowGuest?: boolean;
+  initialAuth?: ServerAuthState;
   children: React.ReactNode;
 }) {
   const { session, guestAccess, loading, configured } = useAuth();
   const router = useRouter();
-  const allowed = Boolean(session) || (allowGuest && guestAccess);
+  const serverAllowed = Boolean(
+    initialAuth && (initialAuth.isAuthenticated || (allowGuest && initialAuth.guestAccess)),
+  );
+  const clientAllowed = Boolean(session) || (allowGuest && guestAccess);
+  const allowed = loading ? serverAllowed || clientAllowed : clientAllowed;
 
   useEffect(() => {
     if (loading) return;
-    if (!configured || !allowed) {
+    if (!configured || !clientAllowed) {
       void router.replace('/login');
     }
-  }, [loading, configured, allowed, router]);
+  }, [loading, configured, clientAllowed, router]);
 
   // If guest access is already cached as allowed (or session exists), render immediately
   // without blocking on background revalidation.

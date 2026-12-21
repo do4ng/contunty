@@ -4,7 +4,7 @@ import { useParams, useRouter } from '$sendary-router';
 import { AppShell } from '../../src/components/AppShell';
 import { MarkdownPreview } from '../../src/components/MarkdownPreview';
 import { PostEditor } from '../../src/components/PostEditor';
-import { RequireAuth, useAuth } from '../../src/lib/auth';
+import { ACCESS_TOKEN_COOKIE, RequireAuth, useAuth, type ServerAuthState } from '../../src/lib/auth';
 import { getDataStore, useDataStore, useSettings } from '../../src/lib/store';
 import { formatUpdatedAt } from '../../src/lib/template';
 import type { Post, PostInput, PostMetadata } from '../../src/types/database';
@@ -17,6 +17,7 @@ interface ServerSiteInfo {
 interface ContentServerProps {
   initialPost: Post | null;
   siteInfo: ServerSiteInfo;
+  serverAuth: ServerAuthState;
 }
 
 interface ContentPageProps {
@@ -100,15 +101,37 @@ function normalizeServerMetadata(raw: unknown): PostMetadata {
   return out;
 }
 
+function readCookie(cookieHeader: string | null | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    if (trimmed.slice(0, eq).trim() === name) {
+      const raw = trimmed.slice(eq + 1).trim();
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
+  }
+  return null;
+}
+
 export async function getServerSideProps({
   params,
+  headers: reqHeaders,
 }: {
   params: Record<string, string>;
+  headers?: Headers;
 }): Promise<ContentServerProps> {
   const idOrSlug = params?.id ?? '';
   const fallback: ContentServerProps = {
     initialPost: null,
     siteInfo: { site_title: 'contunty', site_intro: '' },
+    serverAuth: { isAuthenticated: false, guestAccess: false },
   };
 
   if (!idOrSlug) return fallback;
@@ -124,22 +147,62 @@ export async function getServerSideProps({
     idOrSlug,
   )}&limit=1`;
   const siteInfoUrl = `${baseUrl}/rest/v1/rpc/get_public_site_info`;
+  const guestRpcUrl = `${baseUrl}/rest/v1/rpc/is_guest_cms_enabled`;
 
-  const headers = {
+  const anonHeaders = {
     apikey: key,
     authorization: `Bearer ${key}`,
     accept: 'application/json',
   };
 
   try {
-    const [postRes, infoRes] = await Promise.all([
-      fetch(postUrl, { headers }),
+    // 1. Verify access token cookie if present
+    const cookieToken = readCookie(reqHeaders?.get('cookie'), ACCESS_TOKEN_COOKIE);
+    let isAuthenticated = false;
+
+    if (cookieToken) {
+      const userRes = await fetch(`${baseUrl}/auth/v1/user`, {
+        headers: {
+          apikey: key,
+          authorization: `Bearer ${cookieToken}`,
+          accept: 'application/json',
+        },
+      });
+      if (userRes.ok) {
+        isAuthenticated = true;
+      }
+    }
+
+    const postHeaders = isAuthenticated
+      ? {
+          apikey: key,
+          authorization: `Bearer ${cookieToken}`,
+          accept: 'application/json',
+        }
+      : anonHeaders;
+
+    // 2. Fetch post (with user JWT if authenticated, so drafts work too), site info, and guest access in parallel
+    const [postRes, infoRes, guestRes] = await Promise.all([
+      fetch(postUrl, { headers: postHeaders }),
       fetch(siteInfoUrl, {
         method: 'POST',
-        headers: { ...headers, 'content-type': 'application/json' },
+        headers: { ...anonHeaders, 'content-type': 'application/json' },
         body: '{}',
       }),
+      isAuthenticated
+        ? Promise.resolve(null)
+        : fetch(guestRpcUrl, {
+            method: 'POST',
+            headers: { ...anonHeaders, 'content-type': 'application/json' },
+            body: '{}',
+          }),
     ]);
+
+    let guestAccess = false;
+    if (!isAuthenticated && guestRes?.ok) {
+      const guestData = (await guestRes.json()) as unknown;
+      guestAccess = guestData === true;
+    }
 
     let initialPost: Post | null = null;
     if (postRes.ok) {
@@ -175,7 +238,11 @@ export async function getServerSideProps({
       }
     }
 
-    return { initialPost, siteInfo };
+    return {
+      initialPost,
+      siteInfo,
+      serverAuth: { isAuthenticated, guestAccess },
+    };
   } catch {
     return fallback;
   }
@@ -185,15 +252,20 @@ function ContentView({
   idOrSlug,
   serverPost,
   serverSiteInfo,
+  serverAuth,
 }: {
   idOrSlug: string;
   serverPost: Post | null;
   serverSiteInfo?: ServerSiteInfo;
+  serverAuth?: ServerAuthState;
 }) {
-  const { isGuest } = useAuth();
+  const { isGuest, loading: authLoading } = useAuth();
+  const effectiveIsGuest = authLoading
+    ? Boolean(serverAuth && !serverAuth.isAuthenticated && serverAuth.guestAccess)
+    : isGuest;
   const router = useRouter();
   const dataState = useDataStore();
-  const { settings } = useSettings(!isGuest);
+  const { settings } = useSettings(!effectiveIsGuest);
 
   const cachedFromStore = idOrSlug
     ? dataState.postsById[idOrSlug] ??
@@ -244,10 +316,19 @@ function ContentView({
         return;
       }
 
-      // For guests, if SSR already checked anon access and returned null, no need to wait again
-      if (isGuest && serverPost === null && serverSiteInfo) {
+      // If the server already checked with matching auth level and returned null, no need to re-fetch
+      if (
+        serverPost === null &&
+        serverSiteInfo &&
+        ((effectiveIsGuest && !serverAuth?.isAuthenticated) ||
+          (!effectiveIsGuest && serverAuth?.isAuthenticated))
+      ) {
         setNotFound(true);
         setLoading(false);
+        return;
+      }
+
+      if (authLoading) {
         return;
       }
 
@@ -276,7 +357,15 @@ function ContentView({
     return () => {
       active = false;
     };
-  }, [idOrSlug, matchingServerPost, isGuest, serverPost, serverSiteInfo]);
+  }, [
+    idOrSlug,
+    matchingServerPost,
+    effectiveIsGuest,
+    authLoading,
+    serverPost,
+    serverSiteInfo,
+    serverAuth,
+  ]);
 
   // Canonicalize /c/<uuid> to /c/<slug> once the post is loaded
   useEffect(() => {
@@ -287,7 +376,7 @@ function ContentView({
   }, [post, idOrSlug, router]);
 
   async function handleSave(input: PostInput) {
-    if (!post || isGuest) return;
+    if (!post || effectiveIsGuest) return;
     setSaving(true);
     setError(null);
     setSavedNotice(null);
@@ -342,7 +431,7 @@ function ContentView({
     );
   }
 
-  if (notFound || !post || (isGuest && !post.is_published)) {
+  if (notFound || !post || (effectiveIsGuest && !post.is_published)) {
     return (
       <>
         <Head>
@@ -360,7 +449,7 @@ function ContentView({
     );
   }
 
-  if (isGuest) {
+  if (effectiveIsGuest) {
     const metaEntries = Object.entries(post.metadata ?? {});
     const description = post.metadata?.description || post.metadata?.excerpt || '';
 
@@ -460,6 +549,7 @@ export default function ContentPage({ props, params }: ContentPageProps) {
   const idOrSlug = Array.isArray(rawId) ? rawId[0] : (rawId ?? '');
   const serverPost = props?.initialPost ?? null;
   const serverSiteInfo = props?.siteInfo;
+  const serverAuth = props?.serverAuth;
   const ssrTitle = serverPost
     ? `${serverPost.title} - ${serverSiteInfo?.site_title ?? 'contunty'}`
     : `${serverSiteInfo?.site_title ?? 'contunty'} - contunty`;
@@ -472,11 +562,12 @@ export default function ContentPage({ props, params }: ContentPageProps) {
         <title>{ssrTitle}</title>
         {ssrDesc ? <meta name="description" content={ssrDesc} /> : <></>}
       </Head>
-      <RequireAuth allowGuest>
+      <RequireAuth allowGuest initialAuth={serverAuth}>
         <ContentView
           idOrSlug={idOrSlug}
           serverPost={serverPost}
           serverSiteInfo={serverSiteInfo}
+          serverAuth={serverAuth}
         />
       </RequireAuth>
     </>
