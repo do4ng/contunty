@@ -20,7 +20,7 @@ const SORT_OPTIONS: ReadonlyArray<{ value: SortMode; label: string; icon: string
 ];
 
 function DashboardContent() {
-  const { isGuest } = useAuth();
+  const { isGuest, isAdmin } = useAuth();
   const {
     posts,
     loaded,
@@ -389,7 +389,7 @@ function DashboardContent() {
         </div>
       </div>
 
-      {(!isGuest || settings.site_intro) && (
+      {(isAdmin || settings.site_intro) && (
         <section
           className={`site-intro${!settings.site_intro && !editingIntro ? ' site-intro--empty' : ''}`}
           aria-label="Introduction"
@@ -449,7 +449,7 @@ function DashboardContent() {
               <div className="site-intro-content">
                 <MarkdownPreview content={settings.site_intro} />
               </div>
-              {!isGuest && (
+              {isAdmin && (
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm site-intro-edit-btn"

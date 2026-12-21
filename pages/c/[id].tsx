@@ -123,6 +123,20 @@ function readCookie(cookieHeader: string | null | undefined, name: string): stri
   return null;
 }
 
+function decodeJwtSub(token: string): string | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    const json = atob(padded);
+    const payload = JSON.parse(json) as { sub?: unknown };
+    return typeof payload.sub === 'string' && payload.sub.length > 0 ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getServerSideProps({
   request,
   params,
@@ -195,8 +209,14 @@ export async function getServerSideProps({
     let infoRes: Response;
 
     if (authHeaders) {
-      const [userRes, authedPostRes, siteInfoRes] = await Promise.all([
+      const jwtSub = cookieToken ? decodeJwtSub(cookieToken) : null;
+      const memberUrl = jwtSub
+        ? `${baseUrl}/rest/v1/members?select=status,role&user_id=eq.${encodeURIComponent(jwtSub)}&limit=1`
+        : null;
+
+      const [userRes, memberRes, authedPostRes, siteInfoRes] = await Promise.all([
         fetch(`${baseUrl}/auth/v1/user`, { headers: authHeaders }),
+        memberUrl ? fetch(memberUrl, { headers: authHeaders }) : Promise.resolve(null),
         fetch(postUrl, { headers: authHeaders }),
         fetch(siteInfoUrl, {
           method: 'POST',
@@ -205,13 +225,19 @@ export async function getServerSideProps({
         }),
       ]);
 
-      isAuthenticated = userRes.ok;
+      let memberApproved = false;
+      if (userRes.ok && memberRes?.ok) {
+        const rows = (await memberRes.json()) as Array<{ status?: unknown }>;
+        memberApproved = Array.isArray(rows) && rows[0]?.status === 'approved';
+      }
+
+      isAuthenticated = userRes.ok && memberApproved;
       infoRes = siteInfoRes;
 
       if (isAuthenticated) {
         postRes = authedPostRes;
       } else {
-        // Cookie token was expired/invalid — fall back to anon query + guest access check
+        // Cookie token was expired/invalid or user is not yet approved — fall back to anon query + guest access check
         const [anonPostRes, guestRes] = await Promise.all([
           fetch(postUrl, { headers: anonHeaders }),
           fetch(guestRpcUrl, {

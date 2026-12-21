@@ -9,6 +9,9 @@ import type {
   AppSettings,
   DefaultPublishStatus,
   EditorDefaultView,
+  Member,
+  MemberRole,
+  MemberStatus,
   MetadataFieldSchema,
   MetadataFieldType,
   Post,
@@ -710,6 +713,79 @@ export async function listImages(): Promise<StorageImage[]> {
 export async function deleteImage(path: string): Promise<void> {
   const supabase = getSupabaseClient();
   const { error } = await supabase.storage.from(IMAGE_STORAGE_BUCKET).remove([path]);
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+function normalizeMember(row: Record<string, unknown>): Member {
+  const rawRole = row.role;
+  const role: MemberRole = rawRole === 'admin' ? 'admin' : 'member';
+  const rawStatus = row.status;
+  const status: MemberStatus =
+    rawStatus === 'approved' || rawStatus === 'rejected' ? rawStatus : 'pending';
+  return {
+    user_id: String(row.user_id ?? ''),
+    email: String(row.email ?? ''),
+    role,
+    status,
+    created_at: String(row.created_at ?? ''),
+    updated_at: String(row.updated_at ?? ''),
+  };
+}
+
+export async function getMyMember(userId: string): Promise<Member | null> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('members')
+    .select('user_id, email, role, status, created_at, updated_at')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (!data) return null;
+  return normalizeMember(data as Record<string, unknown>);
+}
+
+export async function listMembers(): Promise<Member[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('members')
+    .select('user_id, email, role, status, created_at, updated_at')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (data ?? []).map((row) => normalizeMember(row as Record<string, unknown>));
+}
+
+export async function updateMember(
+  userId: string,
+  patch: { status?: MemberStatus; role?: MemberRole },
+): Promise<Member> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('members')
+    .update(patch)
+    .eq('user_id', userId)
+    .select('user_id, email, role, status, created_at, updated_at')
+    .single();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return normalizeMember(data as Record<string, unknown>);
+}
+
+export async function deleteMember(userId: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('members').delete().eq('user_id', userId);
   if (error) {
     throw new Error(error.message);
   }

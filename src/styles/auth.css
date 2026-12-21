@@ -120,9 +120,41 @@
 }
 
 .login-desc {
-  margin: 0 0 28px;
+  margin: 0 0 20px;
   font-size: 13px;
   color: var(--ink-muted);
+}
+
+.login-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 20px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.login-mode-tab {
+  height: 30px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.login-mode-tab:hover:not(.login-mode-tab--active) {
+  color: var(--ink);
+}
+
+.login-mode-tab--active {
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 .login-guest-wrap {

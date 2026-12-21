@@ -29,7 +29,7 @@ const MOBILE_NAV_ITEMS = [
 export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { session, signOut } = useAuth();
+  const { isApproved, signOut } = useAuth();
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
 
   useEffect(() => {
@@ -47,7 +47,7 @@ export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
   }
 
   return (
-    <div className={`shell${session ? ' shell--has-tabbar' : ''}`}>
+    <div className={`shell${isApproved ? ' shell--has-tabbar' : ''}`}>
       <header className="topbar">
         <div className="topbar-inner">
           <Link href="/" className="brand">
@@ -62,7 +62,7 @@ export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
             >
               Posts
             </Link>
-            {session ? (
+            {isApproved ? (
               <>
                 <Link
                   href="/write"
@@ -118,7 +118,7 @@ export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
 
       <main className="page-container">{children}</main>
 
-      {session && (
+      {isApproved && (
         <nav className="mobile-tabbar" aria-label="Mobile navigation">
           {MOBILE_NAV_ITEMS.map((item) => {
             const isActive = pathname === item.href;

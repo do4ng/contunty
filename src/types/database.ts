@@ -40,6 +40,18 @@ export interface StorageImage {
   mimeType?: string;
 }
 
+export type MemberRole = 'admin' | 'member';
+export type MemberStatus = 'pending' | 'approved' | 'rejected';
+
+export interface Member {
+  user_id: string;
+  email: string;
+  role: MemberRole;
+  status: MemberStatus;
+  created_at: string;
+  updated_at: string;
+}
+
 export type EditorDefaultView = 'split' | 'write' | 'preview';
 export type DefaultPublishStatus = 'draft' | 'published';
 export type PrettierProseWrap = 'preserve' | 'always' | 'never';

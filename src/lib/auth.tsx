@@ -1,15 +1,24 @@
 import React, { useEffect, useSyncExternalStore } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { useRouter } from '$sendary-router';
+import { getMyMember } from './api';
 import { getSupabaseClient, isSupabaseConfigured } from './supabase';
 import { clearDataStore, getDataStore } from './store';
+import type { Member, MemberStatus } from '../types/database';
 
 interface AuthState {
   session: Session | null;
   user: User | null;
+  member: Member | null;
   guestAccess: boolean;
   loading: boolean;
   configured: boolean;
+}
+
+export interface SignUpResult {
+  error: string | null;
+  needsEmailConfirm?: boolean;
+  status?: MemberStatus;
 }
 
 interface AuthStore {
@@ -17,6 +26,8 @@ interface AuthStore {
   subscribe: (listener: () => void) => () => void;
   ensureInitialized: () => void;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
+  signUp: (email: string, password: string) => Promise<SignUpResult>;
+  refreshMember: () => Promise<Member | null>;
   signOut: () => Promise<void>;
 }
 
@@ -27,6 +38,7 @@ declare global {
 const SERVER_SNAPSHOT: AuthState = {
   session: null,
   user: null,
+  member: null,
   guestAccess: false,
   loading: true,
   configured: isSupabaseConfigured(),
@@ -84,6 +96,7 @@ function createAuthStore(): AuthStore {
   let state: AuthState = {
     session: null,
     user: null,
+    member: null,
     guestAccess: cachedGuestAccess,
     loading: true,
     configured,
@@ -95,6 +108,14 @@ function createAuthStore(): AuthStore {
     state = { ...state, ...patch };
     for (const listener of listeners) {
       listener();
+    }
+  }
+
+  async function fetchMemberSafe(userId: string): Promise<Member | null> {
+    try {
+      return await getMyMember(userId);
+    } catch {
+      return null;
     }
   }
 
@@ -123,22 +144,37 @@ function createAuthStore(): AuthStore {
     const supabase = getSupabaseClient();
 
     supabase.auth.onAuthStateChange((event, nextSession) => {
-      const wasSignedOut = !state.session;
+      const wasApproved = state.member?.status === 'approved';
       syncAccessTokenCookie(nextSession?.access_token ?? null, nextSession?.expires_at);
-      if (event === 'SIGNED_OUT') {
+      if (event === 'SIGNED_OUT' || !nextSession) {
         clearDataStore();
-      } else if (event === 'SIGNED_IN' && wasSignedOut && nextSession) {
-        void getDataStore()
-          .loadPosts(true)
-          .catch(() => {});
-        void getDataStore()
-          .loadSettings(true)
-          .catch(() => {});
+        emit({
+          session: null,
+          user: null,
+          member: null,
+        });
+        return;
       }
+
       emit({
         session: nextSession,
-        user: nextSession?.user ?? null,
-        ...(nextSession ? { guestAccess: false } : {}),
+        user: nextSession.user,
+      });
+
+      void fetchMemberSafe(nextSession.user.id).then((member) => {
+        const approved = member?.status === 'approved';
+        if (approved && !wasApproved) {
+          void getDataStore()
+            .loadPosts(true)
+            .catch(() => {});
+          void getDataStore()
+            .loadSettings(true)
+            .catch(() => {});
+        }
+        emit({
+          member,
+          ...(approved ? { guestAccess: false } : {}),
+        });
       });
     });
 
@@ -167,17 +203,32 @@ function createAuthStore(): AuthStore {
         );
 
         if (existingSession) {
-          void getDataStore()
-            .loadPosts(cachedGuestAccess)
-            .catch(() => {});
-          void getDataStore()
-            .loadSettings(cachedGuestAccess)
-            .catch(() => {});
+          const member = await fetchMemberSafe(existingSession.user.id);
+          const approved = member?.status === 'approved';
+
+          if (approved) {
+            void getDataStore()
+              .loadPosts(cachedGuestAccess)
+              .catch(() => {});
+            void getDataStore()
+              .loadSettings(cachedGuestAccess)
+              .catch(() => {});
+          } else if (guestAllowed) {
+            void getDataStore()
+              .loadPosts()
+              .catch(() => {});
+            void getDataStore()
+              .loadPublicSiteInfo()
+              .catch(() => {});
+          } else if (cachedGuestAccess) {
+            clearDataStore();
+          }
 
           emit({
             session: existingSession,
             user: existingSession.user,
-            guestAccess: false,
+            member,
+            guestAccess: approved ? false : guestAllowed,
             loading: false,
           });
           return;
@@ -198,6 +249,7 @@ function createAuthStore(): AuthStore {
         emit({
           session: null,
           user: null,
+          member: null,
           guestAccess: guestAllowed,
           loading: false,
         });
@@ -226,19 +278,101 @@ function createAuthStore(): AuthStore {
     }
 
     syncAccessTokenCookie(data.session?.access_token ?? null, data.session?.expires_at);
+    const member = data.session?.user ? await fetchMemberSafe(data.session.user.id) : null;
+    const approved = member?.status === 'approved';
+
     emit({
       session: data.session,
       user: data.session?.user ?? null,
-      guestAccess: false,
+      member,
+      ...(approved ? { guestAccess: false } : {}),
     });
-    // Force-sync posts (including drafts) and full settings so guest cache is replaced
-    void getDataStore()
-      .loadPosts(true)
-      .catch(() => {});
-    void getDataStore()
-      .loadSettings(true)
-      .catch(() => {});
+
+    if (approved) {
+      // Force-sync posts (including drafts) and full settings so guest cache is replaced
+      void getDataStore()
+        .loadPosts(true)
+        .catch(() => {});
+      void getDataStore()
+        .loadSettings(true)
+        .catch(() => {});
+    }
     return { error: null };
+  }
+
+  async function signUp(email: string, password: string): Promise<SignUpResult> {
+    if (!configured) {
+      return {
+        error:
+          'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local.',
+      };
+    }
+
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+    });
+
+    if (error) {
+      return { error: error.message };
+    }
+
+    if (data.session?.user) {
+      syncAccessTokenCookie(data.session.access_token, data.session.expires_at);
+      const member = await fetchMemberSafe(data.session.user.id);
+      const approved = member?.status === 'approved';
+
+      emit({
+        session: data.session,
+        user: data.session.user,
+        member,
+        ...(approved ? { guestAccess: false } : {}),
+      });
+
+      if (approved) {
+        void getDataStore()
+          .loadPosts(true)
+          .catch(() => {});
+        void getDataStore()
+          .loadSettings(true)
+          .catch(() => {});
+      }
+
+      return {
+        error: null,
+        needsEmailConfirm: false,
+        status: member?.status ?? 'pending',
+      };
+    }
+
+    return {
+      error: null,
+      needsEmailConfirm: true,
+      status: 'pending',
+    };
+  }
+
+  async function refreshMember(): Promise<Member | null> {
+    if (!configured || !state.session?.user) return null;
+    const member = await fetchMemberSafe(state.session.user.id);
+    const approved = member?.status === 'approved';
+
+    emit({
+      member,
+      ...(approved ? { guestAccess: false } : {}),
+    });
+
+    if (approved) {
+      void getDataStore()
+        .loadPosts(true)
+        .catch(() => {});
+      void getDataStore()
+        .loadSettings(true)
+        .catch(() => {});
+    }
+
+    return member;
   }
 
   async function signOut(): Promise<void> {
@@ -248,7 +382,7 @@ function createAuthStore(): AuthStore {
     syncAccessTokenCookie(null);
     clearDataStore();
     const guestAllowed = await checkGuestAccess();
-    emit({ session: null, user: null, guestAccess: guestAllowed });
+    emit({ session: null, user: null, member: null, guestAccess: guestAllowed });
   }
 
   return {
@@ -259,6 +393,8 @@ function createAuthStore(): AuthStore {
     },
     ensureInitialized,
     signIn,
+    signUp,
+    refreshMember,
     signOut,
   };
 }
@@ -270,6 +406,8 @@ function getAuthStore(): AuthStore {
       subscribe: () => () => {},
       ensureInitialized: () => {},
       signIn: async () => ({ error: 'Auth is only available in the browser.' }),
+      signUp: async () => ({ error: 'Auth is only available in the browser.' }),
+      refreshMember: async () => null,
       signOut: async () => {},
     };
   }
@@ -301,10 +439,23 @@ export function useAuth() {
     store.ensureInitialized();
   }, [store]);
 
+  const isApproved = Boolean(snapshot.session && snapshot.member?.status === 'approved');
+  const isAdmin = Boolean(isApproved && snapshot.member?.role === 'admin');
+  const isPending = Boolean(
+    snapshot.session && (!snapshot.member || snapshot.member.status === 'pending'),
+  );
+  const isRejected = Boolean(snapshot.session && snapshot.member?.status === 'rejected');
+
   return {
     ...snapshot,
-    isGuest: !snapshot.session && snapshot.guestAccess,
+    isApproved,
+    isAdmin,
+    isPending,
+    isRejected,
+    isGuest: !isApproved && snapshot.guestAccess,
     signIn: store.signIn,
+    signUp: store.signUp,
+    refreshMember: store.refreshMember,
     signOut: store.signOut,
   };
 }
@@ -318,12 +469,12 @@ export function RequireAuth({
   initialAuth?: ServerAuthState;
   children: React.ReactNode;
 }) {
-  const { session, guestAccess, loading, configured } = useAuth();
+  const { isApproved, guestAccess, loading, configured } = useAuth();
   const router = useRouter();
   const serverAllowed = Boolean(
     initialAuth && (initialAuth.isAuthenticated || (allowGuest && initialAuth.guestAccess)),
   );
-  const clientAllowed = Boolean(session) || (allowGuest && guestAccess);
+  const clientAllowed = isApproved || (allowGuest && guestAccess);
   const allowed = loading ? serverAllowed || clientAllowed : clientAllowed;
 
   useEffect(() => {
