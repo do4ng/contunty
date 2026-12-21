@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "build": "vite build && node -e \"import('node:fs').then((fs) => fs.rmSync('dist/index.html', { force: true }))\"",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
   },
