@@ -163,6 +163,70 @@
   border-top: 1px solid var(--border);
 }
 
+.login-guest-locked-wrap {
+  position: relative;
+}
+
+.login-guest-btn--locked {
+  color: var(--ink-muted);
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.login-guest-btn--locked:hover {
+  color: var(--ink-muted);
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+
+.login-guest-popover {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  z-index: 20;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 40px));
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  animation: contunty-popover-in 120ms ease-out;
+}
+
+.login-guest-popover::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  background: var(--bg);
+  border-right: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  transform: translate(-50%, -4px) rotate(45deg);
+}
+
+@keyframes contunty-popover-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
 .login-guide {
   margin: 16px 0 0;
   text-align: center;

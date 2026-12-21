@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Head, Link } from 'sendary/components';
 import { useRouter } from '$sendary-router';
 import { useAuth } from '../src/lib/auth';
@@ -29,12 +29,43 @@ export default function LoginPage() {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [guestPopoverOpen, setGuestPopoverOpen] = useState(false);
+  const guestWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!loading && isApproved) {
       void router.replace('/');
     }
   }, [loading, isApproved, router]);
+
+  useEffect(() => {
+    if (guestAccess) {
+      setGuestPopoverOpen(false);
+    }
+  }, [guestAccess]);
+
+  useEffect(() => {
+    if (!guestPopoverOpen) return;
+
+    function handlePointerDown(event: MouseEvent) {
+      if (!guestWrapRef.current?.contains(event.target as Node | null)) {
+        setGuestPopoverOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setGuestPopoverOpen(false);
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [guestPopoverOpen]);
 
   function switchMode(next: AuthMode) {
     setMode(next);
@@ -324,14 +355,50 @@ export default function LoginPage() {
             </>
           )}
 
-          {guestAccess && (
-            <div className="login-guest-wrap">
+          <div className="login-guest-wrap" ref={guestWrapRef}>
+            {guestAccess ? (
               <Link href="/" className="btn" style={{ width: '100%', height: 38 }}>
                 <i className="ri-eye-line icon" aria-hidden="true" />
                 <span>View as guest</span>
               </Link>
-            </div>
-          )}
+            ) : (
+              <div
+                className="login-guest-locked-wrap"
+                onMouseEnter={() => setGuestPopoverOpen(true)}
+                onMouseLeave={() => setGuestPopoverOpen(false)}
+              >
+                <button
+                  type="button"
+                  className="btn login-guest-btn--locked"
+                  aria-disabled="true"
+                  aria-expanded={guestPopoverOpen}
+                  aria-describedby={guestPopoverOpen ? 'guest-locked-popover' : undefined}
+                  onClick={() => setGuestPopoverOpen((prev) => !prev)}
+                  onFocus={() => setGuestPopoverOpen(true)}
+                  onBlur={(e) => {
+                    if (!guestWrapRef.current?.contains(e.relatedTarget as Node | null)) {
+                      setGuestPopoverOpen(false);
+                    }
+                  }}
+                  style={{ width: '100%', height: 38 }}
+                >
+                  <i className="ri-lock-line icon" aria-hidden="true" />
+                  <span>View as guest</span>
+                </button>
+
+                {guestPopoverOpen && (
+                  <div
+                    id="guest-locked-popover"
+                    className="login-guest-popover"
+                    role="tooltip"
+                  >
+                    <i className="ri-lock-2-line icon icon--sm" aria-hidden="true" />
+                    <span>Sign in is required to view this site. Guest access is disabled.</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           <p className="login-guide">
             Need help with your account?{' '}
