@@ -63,8 +63,9 @@ function syncAccessTokenCookie(token: string | null, expiresAt?: number): void {
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const maxAge =
+  const rawMaxAge =
     typeof expiresAt === 'number' && expiresAt > nowSec ? expiresAt - nowSec : 3600;
+  const maxAge = Math.max(0, Math.min(3600, rawMaxAge));
   document.cookie = `${ACCESS_TOKEN_COOKIE}=${encodeURIComponent(
     token,
   )}; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`;

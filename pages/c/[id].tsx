@@ -212,7 +212,7 @@ export async function getServerSideProps({
     if (authHeaders) {
       const jwtSub = cookieToken ? decodeJwtSub(cookieToken) : null;
       const memberUrl = jwtSub
-        ? `${baseUrl}/rest/v1/members?select=status,role&user_id=eq.${encodeURIComponent(jwtSub)}&limit=1`
+        ? `${baseUrl}/rest/v1/members?select=user_id,status,role&user_id=eq.${encodeURIComponent(jwtSub)}&limit=1`
         : null;
 
       const [userRes, memberRes, authedPostRes, siteInfoRes] = await Promise.all([
@@ -227,12 +227,26 @@ export async function getServerSideProps({
       ]);
 
       let memberApproved = false;
-      if (userRes.ok && memberRes?.ok) {
-        const rows = (await memberRes.json()) as Array<{ status?: unknown }>;
-        memberApproved = Array.isArray(rows) && rows[0]?.status === 'approved';
+      if (userRes.ok && memberRes?.ok && jwtSub) {
+        const [userData, rows] = (await Promise.all([
+          userRes.json(),
+          memberRes.json(),
+        ])) as [
+          { id?: unknown; is_anonymous?: unknown } | null,
+          Array<{ user_id?: unknown; status?: unknown }>,
+        ];
+        const validUser =
+          typeof userData?.id === 'string' &&
+          userData.id === jwtSub &&
+          userData.is_anonymous !== true;
+        memberApproved =
+          validUser &&
+          Array.isArray(rows) &&
+          rows[0]?.user_id === userData.id &&
+          rows[0]?.status === 'approved';
       }
 
-      isAuthenticated = userRes.ok && memberApproved;
+      isAuthenticated = memberApproved;
       infoRes = siteInfoRes;
 
       if (isAuthenticated) {

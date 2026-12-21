@@ -21,6 +21,43 @@ interface ActiveImage {
   alt: string;
 }
 
+function sanitizeSafeHref(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('#')) return trimmed;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'mailto:'
+    ) {
+      return trimmed;
+    }
+  } catch {
+    // Reject malformed or dangerous schemes (e.g. javascript:, data:, vbscript:)
+  }
+  return null;
+}
+
+function sanitizeSafeImageSrc(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return trimmed;
+    }
+  } catch {
+    // Reject malformed or dangerous schemes
+  }
+  return null;
+}
+
 function extractText(node: React.ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') {
     return String(node);
@@ -152,24 +189,36 @@ export function MarkdownPreview({ title, content, highlightedBlocks }: MarkdownP
             remarkPlugins={[remarkGfm]}
             components={{
               a({ href, children, ...rest }) {
-                if (href && href.startsWith('/') && !href.startsWith('//')) {
-                  return <Link href={href}>{children}</Link>;
+                const safeHref = sanitizeSafeHref(href);
+                if (!safeHref) {
+                  return <span>{children}</span>;
+                }
+                if (safeHref.startsWith('/') && !safeHref.startsWith('//')) {
+                  return <Link href={safeHref}>{children}</Link>;
+                }
+                if (safeHref.startsWith('#')) {
+                  return (
+                    <a {...rest} href={safeHref}>
+                      {children}
+                    </a>
+                  );
                 }
                 return (
-                  <a {...rest} href={href} target="_blank" rel="noopener noreferrer">
+                  <a {...rest} href={safeHref} target="_blank" rel="noopener noreferrer">
                     {children}
                   </a>
                 );
               },
               img({ src, alt, ...rest }) {
-                if (!src) return null;
+                const safeSrc = sanitizeSafeImageSrc(src);
+                if (!safeSrc) return null;
                 return (
                   <img
                     {...rest}
-                    src={src}
+                    src={safeSrc}
                     alt={alt ?? ''}
                     className="prose-img-zoomable"
-                    onClick={() => setActiveImage({ src, alt: alt ?? '' })}
+                    onClick={() => setActiveImage({ src: safeSrc, alt: alt ?? '' })}
                   />
                 );
               },

@@ -14,6 +14,10 @@ function withPrivateNoStore(handler) {
     const response = await handler(request);
     const headers = new Headers(response.headers);
     headers.set('cache-control', 'private, no-store');
+    headers.set('x-content-type-options', 'nosniff');
+    headers.set('x-frame-options', 'DENY');
+    headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+    headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');
 
     const vary = headers.get('vary');
     if (!vary) {

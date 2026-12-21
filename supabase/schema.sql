@@ -155,6 +155,11 @@ security definer
 set search_path = ''
 as $$
 begin
+  if tg_op = 'UPDATE' and new.user_id <> old.user_id then
+    raise exception 'Cannot change member user_id.'
+      using errcode = 'check_violation';
+  end if;
+
   if old.role = 'admin' and old.status = 'approved' then
     if tg_op = 'DELETE' or new.role <> 'admin' or new.status <> 'approved' then
       if not exists (
@@ -393,9 +398,19 @@ create policy "members_delete_admin"
   using ((select private.is_admin()) and user_id <> (select auth.uid()));
 
 -- 8. Storage bucket & RLS policies for drag-and-drop image uploads
-insert into storage.buckets (id, name, public)
-values ('images', 'images', true)
-on conflict (id) do nothing;
+-- Enforce 10 MB size limit and safe raster MIME types server-side (blocks SVG/HTML XSS uploads)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'images',
+  'images',
+  true,
+  10485760,
+  array['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif']
+)
+on conflict (id) do update
+set
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "images_select_public" on storage.objects;
 create policy "images_select_public"

@@ -66,8 +66,10 @@ export function normalizeDirectoryName(raw: string): string {
   return raw
     .trim()
     .replace(/\\/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-    .replace(/\/+/g, '/');
+    .split('/')
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
+    .join('/');
 }
 
 export function normalizeDirectoryList(raw: unknown): string[] {
