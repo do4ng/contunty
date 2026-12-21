@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'sendary/components';
+import { ContentActions } from './ContentActions';
 import { MarkdownPreview } from './MarkdownPreview';
 import { Select } from './Select';
 import { DEFAULT_SETTINGS } from '../lib/api';
@@ -712,7 +713,7 @@ export function PostEditor({
             <Link
               href="/"
               className="btn btn--ghost btn--sm"
-              aria-label="Back to posts"
+              aria-label="Back to content"
               onClick={(e) => {
                 if (
                   isDirty &&
@@ -723,7 +724,7 @@ export function PostEditor({
               }}
             >
               <i className="ri-arrow-left-line icon icon--sm" aria-hidden="true" />
-              <span className="hide-xs">Posts</span>
+              <span className="hide-xs">Content</span>
             </Link>
             <span className="editor-status-text loading-inline">
               {(uploading || saving || formatting) ? (
@@ -750,13 +751,26 @@ export function PostEditor({
           </div>
 
           <div className="editor-bar-right">
+            <ContentActions
+              item={{
+                title: title.trim() || 'Untitled',
+                slug: slug.trim() || generateSlug(title.trim()),
+                content,
+                directory,
+                metadata: combineMetadata(schemaValues, settings.metadata_schema, metaRows),
+                is_published: isPublished,
+              }}
+              siteUrl={settings.site_url}
+              allowShare={mode === 'edit'}
+              compactLabels
+            />
             {mode === 'edit' && isPublished && settings.site_url && slug.trim() && (
               <a
                 href={`${settings.site_url}/${slug.trim()}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn--ghost btn--sm"
-                aria-label="View published post"
+                aria-label="View published content"
               >
                 <i className="ri-external-link-line icon icon--sm" aria-hidden="true" />
                 <span className="hide-xs">View</span>
@@ -864,13 +878,13 @@ export function PostEditor({
             <input
               type="text"
               className="editor-title-input"
-              placeholder="Post title"
+              placeholder="Content title"
               value={title}
               onChange={(e) => {
                 userEditedTitleRef.current = true;
                 setTitle(e.target.value);
               }}
-              aria-label="Post title"
+              aria-label="Content title"
             />
             {mode === 'create' && onRegenerateTitle && (
               <button
@@ -918,7 +932,7 @@ export function PostEditor({
                 setSlugEdited(e.target.value.trim().length > 0);
                 setSlug(e.target.value);
               }}
-              aria-label="Post slug"
+              aria-label="Content slug"
             />
           </div>
 

@@ -45,7 +45,7 @@ function WriteContent() {
       const created = await getDataStore().createPost(input);
       void router.replace(`/c/${encodeURIComponent(created.slug)}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save post.');
+      setError(err instanceof Error ? err.message : 'Failed to save content.');
     } finally {
       setSaving(false);
     }

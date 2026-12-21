@@ -317,7 +317,7 @@ function SettingsContent() {
           <section className="settings-section">
             <h2 className="section-heading">Writing defaults</h2>
             <p className="section-desc">
-              Applied automatically whenever you create a new post at <code>/write</code>.
+              Applied automatically whenever you create new content at <code>/write</code>.
             </p>
 
             <div className="settings-fields">
@@ -385,7 +385,7 @@ function SettingsContent() {
                 <textarea
                   id="default-content-input"
                   className="textarea-input"
-                  placeholder="Optional starter Markdown for new posts (supports {date}, {time}, {random})"
+                  placeholder="Optional starter Markdown for new content (supports {date}, {time}, {random})"
                   value={settings.default_content}
                   onChange={(e) => updateField('default_content', e.target.value)}
                   disabled={disabled}
@@ -399,7 +399,7 @@ function SettingsContent() {
                 <div className="setting-row-copy">
                   <div className="setting-row-title">Default status for Cmd/Ctrl + S</div>
                   <div className="setting-row-desc">
-                    Initial publish state when saving a new post with the keyboard shortcut.
+                    Initial publish state when saving new content with the keyboard shortcut.
                   </div>
                 </div>
                 <div className="segmented" role="radiogroup" aria-label="Default publish status">
@@ -841,7 +841,7 @@ function SettingsContent() {
           <section className="settings-section">
             <h2 className="section-heading">Privacy</h2>
             <p className="section-desc">
-              Control guest access to this site and PostgreSQL RLS visibility for draft posts.
+              Control guest access to this site and PostgreSQL RLS visibility for draft content.
             </p>
 
             <div>
@@ -849,7 +849,7 @@ function SettingsContent() {
                 <div className="setting-row-copy">
                   <div className="setting-row-title">Guest access to this site</div>
                   <div className="setting-row-desc">
-                    Allow unauthenticated guests to browse and read published posts on this
+                    Allow unauthenticated guests to browse and read published content on this
                     site (read-only). Drafts remain strictly authenticated-only.
                   </div>
                 </div>
@@ -924,7 +924,7 @@ function SettingsContent() {
           <section className="settings-section">
             <h2 className="section-heading">Blog</h2>
             <p className="section-desc">
-              Optional display name and public post URL for quick links on published entries.
+              Optional display name and public content URL for quick links on published entries.
             </p>
 
             <div className="settings-fields">
@@ -957,13 +957,13 @@ function SettingsContent() {
                   disabled={disabled}
                 />
                 <span className="field-hint">
-                  Shown above the post list on <code>/</code> for both admin and guest visitors.
+                  Shown above the content list on <code>/</code> for both admin and guest visitors.
                 </span>
               </div>
 
               <div className="field">
                 <label htmlFor="site-url-input" className="field-label">
-                  Public post base URL
+                  Public content base URL
                 </label>
                 <input
                   id="site-url-input"
@@ -976,11 +976,11 @@ function SettingsContent() {
                 />
                 {previewPostUrl ? (
                   <span className="field-hint">
-                    Published posts link to <code>{previewPostUrl}</code>
+                    Published content links to <code>{previewPostUrl}</code>
                   </span>
                 ) : (
                   <span className="field-hint">
-                    Optional. When set, published posts show a direct View link.
+                    Optional. When set, published content shows a direct View link.
                   </span>
                 )}
               </div>
@@ -994,7 +994,7 @@ function SettingsContent() {
               <div>
                 <h2 className="section-heading">Members &amp; signup approvals</h2>
                 <p className="section-desc" style={{ marginBottom: 0 }}>
-                  New signups start as pending and cannot read drafts or edit posts until an
+                  New signups start as pending and cannot read drafts or edit content until an
                   admin approves them.
                 </p>
               </div>

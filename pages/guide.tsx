@@ -271,7 +271,7 @@ const { data: post } = await supabase
         <div>
           <h1 className="page-title">Database Guide</h1>
           <p className="page-subtitle">
-            How to read published posts from Supabase in your blog frontend or external tools.
+            How to read published content from Supabase in your blog frontend or external tools.
           </p>
         </div>
       </div>
@@ -329,7 +329,7 @@ const { data: post } = await supabase
                 <span className="guide-kv-key">Guest site access</span>
                 <span className="guide-kv-val">
                   {settings.guest_cms_access
-                    ? 'Allowed (guests can read published posts on this site)'
+                    ? 'Allowed (guests can read published content on this site)'
                     : 'Blocked (redirects guests to /login)'}
                 </span>
               </li>
@@ -338,7 +338,7 @@ const { data: post } = await supabase
                 <span className="guide-kv-val">
                   {settings.public_drafts_enabled
                     ? 'Visible (published + drafts readable via anon key)'
-                    : 'Hidden (only published posts readable via anon key)'}
+                    : 'Hidden (only published content readable via anon key)'}
                 </span>
               </li>
               <li className="guide-kv-row">

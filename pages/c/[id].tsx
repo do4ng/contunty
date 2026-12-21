@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Head, Link } from 'sendary/components';
 import { useParams, useRouter } from '$sendary-router';
 import { AppShell } from '../../src/components/AppShell';
+import { ContentActions } from '../../src/components/ContentActions';
 import { MarkdownPreview } from '../../src/components/MarkdownPreview';
 import { PostEditor } from '../../src/components/PostEditor';
 import { ACCESS_TOKEN_COOKIE, RequireAuth, useAuth, type ServerAuthState } from '../../src/lib/auth';
@@ -424,7 +425,7 @@ function ContentView({
         }
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load post.');
+          setError(err instanceof Error ? err.message : 'Failed to load content.');
         }
       } finally {
         if (active) {
@@ -468,7 +469,7 @@ function ContentView({
         void router.replace(`/c/${encodeURIComponent(updated.slug)}`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update post.');
+      setError(err instanceof Error ? err.message : 'Failed to update content.');
     } finally {
       setSaving(false);
     }
@@ -486,11 +487,11 @@ function ContentView({
               <div className="editor-bar-left">
                 <Link href="/" className="btn btn--ghost btn--sm">
                   <i className="ri-arrow-left-line icon icon--sm" aria-hidden="true" />
-                  <span>Posts</span>
+                  <span>Content</span>
                 </Link>
                 <span className="editor-status-text loading-inline">
                   <span className="spinner spinner--sm" aria-hidden="true" />
-                  <span>Loading post…</span>
+                  <span>Loading content…</span>
                 </span>
               </div>
             </div>
@@ -520,9 +521,9 @@ function ContentView({
         </Head>
         <AppShell siteTitle={siteTitle}>
           <div className="empty-state">
-            <p>{error || 'Post not found.'}</p>
+            <p>{error || 'Content not found.'}</p>
             <Link href="/" className="btn">
-              Back to posts
+              Back to content
             </Link>
           </div>
         </AppShell>
@@ -545,7 +546,7 @@ function ContentView({
             <div>
               <Link href="/" className="btn btn--ghost btn--sm" style={{ marginBottom: 12 }}>
                 <i className="ri-arrow-left-line icon icon--sm" aria-hidden="true" />
-                <span>Posts</span>
+                <span>Content</span>
               </Link>
               <h1 className="page-title">{post.title}</h1>
               <div className="post-row-meta" style={{ marginTop: 8 }}>
@@ -582,6 +583,8 @@ function ContentView({
                 </time>
               </div>
             </div>
+
+            <ContentActions item={post} siteUrl={settings.site_url} />
           </div>
 
           {metaEntries.length > 0 && (

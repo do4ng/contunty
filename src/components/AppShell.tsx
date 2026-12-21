@@ -14,7 +14,7 @@ interface AppShellProps {
 }
 
 const MOBILE_NAV_ITEMS = [
-  { href: '/', label: 'Posts', icon: 'ri-file-list-2-line', activeIcon: 'ri-file-list-2-fill' },
+  { href: '/', label: 'Content', icon: 'ri-file-list-2-line', activeIcon: 'ri-file-list-2-fill' },
   { href: '/write', label: 'Write', icon: 'ri-edit-2-line', activeIcon: 'ri-edit-2-fill' },
   { href: '/images', label: 'Images', icon: 'ri-image-line', activeIcon: 'ri-image-fill' },
   {
@@ -60,7 +60,7 @@ export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
               href="/"
               className={`nav-link nav-link--desktop${pathname === '/' ? ' nav-link--active' : ''}`}
             >
-              Posts
+              Content
             </Link>
             {isApproved ? (
               <>

@@ -154,7 +154,7 @@ function DashboardContent() {
       await remove(id);
       setConfirmDeleteId(null);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to delete post.');
+      setActionError(err instanceof Error ? err.message : 'Failed to delete content.');
     } finally {
       setDeletingId(null);
     }
@@ -335,7 +335,7 @@ function DashboardContent() {
         <div>
           <h1 className="page-title">
             {selectedDir === '__all__'
-              ? 'Posts'
+              ? 'Content'
               : selectedDir === ''
                 ? 'Root'
                 : selectedDir}
@@ -344,12 +344,11 @@ function DashboardContent() {
             {showInitialLoading ? (
               <span className="loading-inline">
                 <span className="spinner spinner--sm" aria-hidden="true" />
-                <span>Loading posts…</span>
+                <span>Loading content…</span>
               </span>
             ) : isGuest ? (
               <>
-                {counts.published} published{' '}
-                {counts.published === 1 ? 'post' : 'posts'} · Read-only guest view
+                {counts.published} published · Read-only guest view
               </>
             ) : (
               <>
@@ -366,7 +365,7 @@ function DashboardContent() {
             className="btn btn--ghost"
             disabled={refreshing || showInitialLoading}
             onClick={() => void refresh().catch(() => {})}
-            title="Refresh posts from Supabase"
+            title="Refresh content from Supabase"
           >
             {refreshing ? (
               <span className="loading-inline">
@@ -383,7 +382,7 @@ function DashboardContent() {
           {!isGuest && (
             <Link href={writeHref} className="btn btn--primary">
               <i className="ri-add-line icon" aria-hidden="true" />
-              <span>New post</span>
+              <span>New content</span>
             </Link>
           )}
         </div>
@@ -509,7 +508,7 @@ function DashboardContent() {
                 onClick={() => setSelectedDir('__all__')}
               >
                 <i className="ri-stack-line icon icon--sm" aria-hidden="true" />
-                <span className="dir-item-name">All posts</span>
+                <span className="dir-item-name">All content</span>
               </button>
               <span className="dir-count">{dirCounts.all}</span>
             </li>
@@ -610,7 +609,7 @@ function DashboardContent() {
                           type="button"
                           className="dir-action-btn"
                           onClick={() => void handleDeleteDirectory(dir)}
-                          title="Remove directory (moves posts to Root)"
+                          title="Remove directory (moves content to Root)"
                           aria-label={`Remove ${dir}`}
                         >
                           <i className="ri-close-line icon icon--sm" aria-hidden="true" />
@@ -655,7 +654,7 @@ function DashboardContent() {
           {!isGuest && (
             <p className="dir-hint">
               {canReorder
-                ? 'Drag posts to reorder or drop onto a directory.'
+                ? 'Drag content to reorder or drop onto a directory.'
                 : 'Reordering is disabled in chronological sort. Drag onto a directory to move.'}
             </p>
           )}
@@ -665,7 +664,7 @@ function DashboardContent() {
         <div style={{ minWidth: 0 }}>
           <div className="filter-bar">
             {!isGuest ? (
-              <div className="tab-strip" role="tablist" aria-label="Filter posts">
+              <div className="tab-strip" role="tablist" aria-label="Filter content">
                 <button
                   type="button"
                   role="tab"
@@ -707,7 +706,7 @@ function DashboardContent() {
                 setSortMode(next as SortMode);
                 setDropTargetPost(null);
               }}
-              ariaLabel="Sort posts"
+              ariaLabel="Sort content"
             />
           </div>
 
@@ -718,7 +717,7 @@ function DashboardContent() {
           )}
 
           {showInitialLoading ? (
-            <ul className="post-list" aria-busy="true" aria-label="Loading posts">
+            <ul className="post-list" aria-busy="true" aria-label="Loading content">
               {[62, 44, 54, 38].map((titleWidth, index) => (
                 <li key={index} className="post-row">
                   <div className="post-row-main">
@@ -741,13 +740,13 @@ function DashboardContent() {
             <div className="empty-state">
               <p>
                 {posts.length === 0
-                  ? 'No posts yet.'
-                  : 'No posts in this directory or filter.'}
+                  ? 'No content yet.'
+                  : 'No content in this directory or filter.'}
               </p>
               {!isGuest && (
                 <Link href={writeHref} className="btn btn--primary">
                   <i className="ri-add-line icon" aria-hidden="true" />
-                  <span>{posts.length === 0 ? 'Write your first post' : 'New post here'}</span>
+                  <span>{posts.length === 0 ? 'Write your first content' : 'New content here'}</span>
                 </Link>
               )}
             </div>
@@ -874,7 +873,7 @@ function DashboardContent() {
                                 className="btn btn--ghost btn--sm"
                                 disabled={index === 0}
                                 onClick={() => void handleStepReorder(index, -1)}
-                                title="Move post up"
+                                title="Move content up"
                                 aria-label={`Move ${post.title} up`}
                               >
                                 <i className="ri-arrow-up-s-line icon icon--sm" aria-hidden="true" />
@@ -884,7 +883,7 @@ function DashboardContent() {
                                 className="btn btn--ghost btn--sm"
                                 disabled={index === visiblePosts.length - 1}
                                 onClick={() => void handleStepReorder(index, 1)}
-                                title="Move post down"
+                                title="Move content down"
                                 aria-label={`Move ${post.title} down`}
                               >
                                 <i className="ri-arrow-down-s-line icon icon--sm" aria-hidden="true" />
