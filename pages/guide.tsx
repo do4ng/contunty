@@ -326,38 +326,40 @@ const { data: post } = await supabase
               Filter by <code>is_published = true</code> on your public blog so drafts stay
               hidden from visitors.
             </p>
-            <table className="var-table" style={{ marginTop: 4 }}>
-              <thead>
-                <tr>
-                  <th>Table</th>
-                  <th>Columns</th>
-                  <th>Access</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>
-                    <code>posts</code>
-                  </td>
-                  <td>
-                    <code>id</code>, <code>slug</code>, <code>title</code>,{' '}
-                    <code>content</code>, <code>directory</code>,{' '}
-                    <code>metadata</code> (jsonb), <code>is_published</code>,{' '}
-                    <code>created_at</code>, <code>updated_at</code>
-                  </td>
-                  <td>Read: public · Write: authenticated</td>
-                </tr>
-                <tr>
-                  <td>
-                    <code>settings</code>
-                  </td>
-                  <td>
-                    <code>key</code>, <code>value</code>, <code>updated_at</code>
-                  </td>
-                  <td>Read &amp; Write: authenticated only</td>
-                </tr>
-              </tbody>
-            </table>
+            <div className="prose-table-wrap">
+              <table className="var-table" style={{ marginTop: 4 }}>
+                <thead>
+                  <tr>
+                    <th>Table</th>
+                    <th>Columns</th>
+                    <th>Access</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <code>posts</code>
+                    </td>
+                    <td>
+                      <code>id</code>, <code>slug</code>, <code>title</code>,{' '}
+                      <code>content</code>, <code>directory</code>,{' '}
+                      <code>metadata</code> (jsonb), <code>is_published</code>,{' '}
+                      <code>created_at</code>, <code>updated_at</code>
+                    </td>
+                    <td>Read: public · Write: authenticated</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <code>settings</code>
+                    </td>
+                    <td>
+                      <code>key</code>, <code>value</code>, <code>updated_at</code>
+                    </td>
+                    <td>Read &amp; Write: authenticated only</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

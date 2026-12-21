@@ -710,6 +710,7 @@ export function PostEditor({
             <Link
               href="/"
               className="btn btn--ghost btn--sm"
+              aria-label="Back to posts"
               onClick={(e) => {
                 if (
                   isDirty &&
@@ -720,7 +721,7 @@ export function PostEditor({
               }}
             >
               <i className="ri-arrow-left-line icon icon--sm" aria-hidden="true" />
-              <span>Posts</span>
+              <span className="hide-xs">Posts</span>
             </Link>
             <span className="editor-status-text loading-inline">
               {(uploading || saving || formatting) ? (
@@ -753,9 +754,10 @@ export function PostEditor({
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn--ghost btn--sm"
+                aria-label="View published post"
               >
                 <i className="ri-external-link-line icon icon--sm" aria-hidden="true" />
-                <span>View</span>
+                <span className="hide-xs">View</span>
               </a>
             )}
             <button
@@ -765,7 +767,7 @@ export function PostEditor({
               onClick={() => void submitWithPublishState(false)}
             >
               <i className="ri-draft-line icon icon--sm" aria-hidden="true" />
-              <span>{isPublished ? 'Unpublish' : 'Save draft'}</span>
+              <span>{isPublished ? 'Unpublish' : 'Draft'}</span>
             </button>
             <button
               type="button"
@@ -829,7 +831,7 @@ export function PostEditor({
             </button>
           </div>
 
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
+          <div className="editor-subbar-right">
             <button
               type="button"
               className="btn btn--ghost btn--sm"
@@ -841,7 +843,8 @@ export function PostEditor({
               <span>{formatting ? 'Formatting…' : 'Format'}</span>
             </button>
             <span className="editor-stats">
-              {wordCount} {wordCount === 1 ? 'word' : 'words'} · {content.length} chars
+              {wordCount} {wordCount === 1 ? 'word' : 'words'}
+              <span className="hide-xs"> · {content.length} chars</span>
             </span>
           </div>
         </div>
@@ -1051,6 +1054,7 @@ export function PostEditor({
             <button
               type="button"
               className="quick-tool-btn"
+              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => insertLinePrefix('## ')}
               title="Heading"
@@ -1060,6 +1064,7 @@ export function PostEditor({
             <button
               type="button"
               className="quick-tool-btn"
+              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => wrapSelection('**')}
               title="Bold (Cmd/Ctrl + B)"
@@ -1069,6 +1074,7 @@ export function PostEditor({
             <button
               type="button"
               className="quick-tool-btn"
+              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => wrapSelection('*')}
               title="Italic (Cmd/Ctrl + I)"
@@ -1078,6 +1084,7 @@ export function PostEditor({
             <button
               type="button"
               className="quick-tool-btn"
+              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => wrapSelection('`')}
               title="Inline code"
@@ -1088,6 +1095,7 @@ export function PostEditor({
             <button
               type="button"
               className="quick-tool-btn"
+              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => insertLinePrefix('- ')}
               title="Bullet list"
@@ -1098,6 +1106,7 @@ export function PostEditor({
             <button
               type="button"
               className="quick-tool-btn"
+              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => insertLinePrefix('> ')}
               title="Quote"
@@ -1108,6 +1117,7 @@ export function PostEditor({
             <button
               type="button"
               className="quick-tool-btn"
+              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={insertMarkdownLink}
               title="Link"
@@ -1133,6 +1143,7 @@ export function PostEditor({
               type="button"
               className="quick-tool-btn"
               disabled={uploading}
+              onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => imageInputRef.current?.click()}
               title="Upload image"

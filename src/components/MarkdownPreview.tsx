@@ -71,6 +71,13 @@ export function MarkdownPreview({ title, content }: MarkdownPreviewProps) {
                   />
                 );
               },
+              table({ children, ...rest }) {
+                return (
+                  <div className="prose-table-wrap">
+                    <table {...rest}>{children}</table>
+                  </div>
+                );
+              },
             }}
           >
             {content}

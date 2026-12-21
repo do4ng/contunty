@@ -13,6 +13,7 @@ interface SelectProps {
   disabled?: boolean;
   compact?: boolean;
   mono?: boolean;
+  align?: 'left' | 'right';
   ariaLabel?: string;
   placeholder?: string;
 }
@@ -24,6 +25,7 @@ export function Select({
   disabled = false,
   compact = false,
   mono = false,
+  align = 'left',
   ariaLabel,
   placeholder = 'Select…',
 }: SelectProps) {
@@ -36,7 +38,7 @@ export function Select({
   useEffect(() => {
     if (!open) return;
 
-    function handleClickOutside(event: MouseEvent) {
+    function handleClickOutside(event: PointerEvent) {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
         setOpen(false);
       }
@@ -48,10 +50,10 @@ export function Select({
       }
     }
 
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
     };
   }, [open]);
@@ -133,7 +135,12 @@ export function Select({
       </button>
 
       {open && (
-        <ul className={`sb-select-menu${mono ? ' sb-select--mono' : ''}`} role="listbox">
+        <ul
+          className={`sb-select-menu${mono ? ' sb-select--mono' : ''}${
+            align === 'right' ? ' sb-select-menu--right' : ''
+          }`}
+          role="listbox"
+        >
           {options.map((option, index) => {
             const isSelected = option.value === value;
             const isHighlighted = index === highlightedIndex;
@@ -146,10 +153,7 @@ export function Select({
                   isSelected ? ' sb-select-option--selected' : ''
                 }${isHighlighted ? ' sb-select-option--active' : ''}`}
                 onMouseEnter={() => setHighlightedIndex(index)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  selectValue(option.value);
-                }}
+                onClick={() => selectValue(option.value)}
               >
                 <span className="sb-select-option-label">
                   {option.icon && (

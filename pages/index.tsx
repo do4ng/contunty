@@ -252,6 +252,20 @@ function DashboardContent() {
     }
   }
 
+  async function handleStepReorder(index: number, delta: -1 | 1) {
+    if (!canReorder) return;
+    const current = visiblePosts[index];
+    const neighbor = visiblePosts[index + delta];
+    if (!current || !neighbor) return;
+
+    setActionError(null);
+    try {
+      await reorder(current.id, neighbor.id, delta === -1 ? 'before' : 'after');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to reorder posts.');
+    }
+  }
+
   function handleDirDragOver(event: React.DragEvent<HTMLLIElement>, targetDir: string) {
     if (!draggingPostId && !event.dataTransfer.types.includes('text/contunty-post-id')) {
       return;
@@ -584,6 +598,7 @@ function DashboardContent() {
 
             <Select
               compact
+              align="right"
               value={sortMode}
               options={SORT_OPTIONS}
               onChange={(next) => {
@@ -636,7 +651,7 @@ function DashboardContent() {
             </div>
           ) : (
             <ul className="post-list">
-              {visiblePosts.map((post) => {
+              {visiblePosts.map((post, index) => {
                 const isConfirming = confirmDeleteId === post.id;
                 const isDeleting = deletingId === post.id;
                 const isDragging = draggingPostId === post.id;
@@ -745,6 +760,30 @@ function DashboardContent() {
                         </>
                       ) : (
                         <>
+                          {canReorder && visiblePosts.length > 1 && (
+                            <span className="mobile-reorder-group">
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--sm"
+                                disabled={index === 0}
+                                onClick={() => void handleStepReorder(index, -1)}
+                                title="Move post up"
+                                aria-label={`Move ${post.title} up`}
+                              >
+                                <i className="ri-arrow-up-s-line icon icon--sm" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--sm"
+                                disabled={index === visiblePosts.length - 1}
+                                onClick={() => void handleStepReorder(index, 1)}
+                                title="Move post down"
+                                aria-label={`Move ${post.title} down`}
+                              >
+                                <i className="ri-arrow-down-s-line icon icon--sm" aria-hidden="true" />
+                              </button>
+                            </span>
+                          )}
                           {post.is_published && settings.site_url && (
                             <a
                               href={`${settings.site_url}/${post.slug}`}

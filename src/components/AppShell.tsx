@@ -13,6 +13,19 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
+const MOBILE_NAV_ITEMS = [
+  { href: '/', label: 'Posts', icon: 'ri-file-list-2-line', activeIcon: 'ri-file-list-2-fill' },
+  { href: '/write', label: 'Write', icon: 'ri-edit-2-line', activeIcon: 'ri-edit-2-fill' },
+  { href: '/images', label: 'Images', icon: 'ri-image-line', activeIcon: 'ri-image-fill' },
+  {
+    href: '/settings',
+    label: 'Settings',
+    icon: 'ri-settings-3-line',
+    activeIcon: 'ri-settings-3-fill',
+  },
+  { href: '/guide', label: 'Guide', icon: 'ri-book-open-line', activeIcon: 'ri-book-open-fill' },
+] as const;
+
 export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -34,18 +47,18 @@ export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
   }
 
   return (
-    <div className="shell">
+    <div className={`shell${session ? ' shell--has-tabbar' : ''}`}>
       <header className="topbar">
         <div className="topbar-inner">
           <Link href="/" className="brand">
             <span className="brand-mark" aria-hidden="true" />
-            <span>{siteTitle}</span>
+            <span className="brand-text">{siteTitle}</span>
           </Link>
 
           <nav className="nav-group" aria-label="Primary">
             <Link
               href="/"
-              className={`nav-link${pathname === '/' ? ' nav-link--active' : ''}`}
+              className={`nav-link nav-link--desktop${pathname === '/' ? ' nav-link--active' : ''}`}
             >
               Posts
             </Link>
@@ -53,30 +66,31 @@ export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
               <>
                 <Link
                   href="/write"
-                  className={`nav-link${pathname === '/write' ? ' nav-link--active' : ''}`}
+                  className={`nav-link nav-link--desktop${pathname === '/write' ? ' nav-link--active' : ''}`}
                 >
                   Write
                 </Link>
                 <Link
                   href="/images"
-                  className={`nav-link${pathname === '/images' ? ' nav-link--active' : ''}`}
+                  className={`nav-link nav-link--desktop${pathname === '/images' ? ' nav-link--active' : ''}`}
                 >
                   Images
                 </Link>
                 <Link
                   href="/settings"
-                  className={`nav-link${pathname === '/settings' ? ' nav-link--active' : ''}`}
+                  className={`nav-link nav-link--desktop${pathname === '/settings' ? ' nav-link--active' : ''}`}
                 >
                   Settings
                 </Link>
                 <Link
                   href="/guide"
-                  className={`nav-link${pathname === '/guide' ? ' nav-link--active' : ''}`}
+                  className={`nav-link nav-link--desktop${pathname === '/guide' ? ' nav-link--active' : ''}`}
                 >
                   Guide
                 </Link>
                 <button type="button" className="nav-button" onClick={handleSignOut}>
-                  Sign out
+                  <i className="ri-logout-box-r-line icon nav-mobile-icon" aria-hidden="true" />
+                  <span>Sign out</span>
                 </button>
               </>
             ) : (
@@ -86,7 +100,7 @@ export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
             )}
             <button
               type="button"
-              className="nav-button"
+              className="nav-button nav-icon-btn"
               onClick={handleToggleTheme}
               title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               aria-label={
@@ -103,6 +117,28 @@ export function AppShell({ siteTitle = 'contunty', children }: AppShellProps) {
       </header>
 
       <main className="page-container">{children}</main>
+
+      {session && (
+        <nav className="mobile-tabbar" aria-label="Mobile navigation">
+          {MOBILE_NAV_ITEMS.map((item) => {
+            const isActive = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`mobile-tabbar-item${isActive ? ' mobile-tabbar-item--active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+              >
+                <i
+                  className={`${isActive ? item.activeIcon : item.icon} mobile-tabbar-icon`}
+                  aria-hidden="true"
+                />
+                <span className="mobile-tabbar-label">{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      )}
     </div>
   );
 }
