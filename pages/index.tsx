@@ -35,9 +35,12 @@ function DashboardContent() {
     renameDirectory,
     deleteDirectory,
   } = usePosts();
-  const { settings } = useSettings(!isGuest);
+  const { settings, save: saveSettings } = useSettings(!isGuest);
 
   const [actionError, setActionError] = useState<string | null>(null);
+  const [editingIntro, setEditingIntro] = useState(false);
+  const [introDraft, setIntroDraft] = useState('');
+  const [savingIntro, setSavingIntro] = useState(false);
   const [filter, setFilter] = useState<FilterMode>('all');
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [selectedDir, setSelectedDir] = useState<DirSelection>('__all__');
@@ -129,6 +132,20 @@ function DashboardContent() {
   }, [postsInSelectedDir, filter, sortMode]);
 
   const canReorder = !isGuest && sortMode === 'default';
+
+  async function handleSaveIntro(event?: React.FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    setSavingIntro(true);
+    setActionError(null);
+    try {
+      await saveSettings({ ...settings, site_intro: introDraft.trim() });
+      setEditingIntro(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save description.');
+    } finally {
+      setSavingIntro(false);
+    }
+  }
 
   async function handleDelete(id: string) {
     setDeletingId(id);
@@ -372,9 +389,94 @@ function DashboardContent() {
         </div>
       </div>
 
-      {settings.site_intro && (
-        <section className="site-intro" aria-label="Introduction">
-          <MarkdownPreview content={settings.site_intro} />
+      {(!isGuest || settings.site_intro) && (
+        <section
+          className={`site-intro${!settings.site_intro && !editingIntro ? ' site-intro--empty' : ''}`}
+          aria-label="Introduction"
+        >
+          {editingIntro ? (
+            <form className="site-intro-editor" onSubmit={(e) => void handleSaveIntro(e)}>
+              <textarea
+                className="textarea-input site-intro-textarea"
+                placeholder="Write a short introduction (Markdown supported)…"
+                value={introDraft}
+                onChange={(e) => setIntroDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setEditingIntro(false);
+                  } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !savingIntro) {
+                    e.preventDefault();
+                    void handleSaveIntro();
+                  }
+                }}
+                disabled={savingIntro}
+                autoFocus
+                aria-label="Site description"
+              />
+              <div className="site-intro-editor-actions">
+                <span className="field-hint hide-xs">Markdown supported · Cmd/Ctrl + Enter to save</span>
+                <div className="site-intro-editor-btns">
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={savingIntro}
+                    onClick={() => setEditingIntro(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn--primary btn--sm"
+                    disabled={savingIntro}
+                  >
+                    {savingIntro ? (
+                      <span className="loading-inline">
+                        <span className="spinner spinner--sm" aria-hidden="true" />
+                        <span>Saving…</span>
+                      </span>
+                    ) : (
+                      <>
+                        <i className="ri-check-line icon icon--sm" aria-hidden="true" />
+                        <span>Save</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : settings.site_intro ? (
+            <div className="site-intro-view">
+              <div className="site-intro-content">
+                <MarkdownPreview content={settings.site_intro} />
+              </div>
+              {!isGuest && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm site-intro-edit-btn"
+                  onClick={() => {
+                    setIntroDraft(settings.site_intro);
+                    setEditingIntro(true);
+                  }}
+                  title="Edit description"
+                  aria-label="Edit description"
+                >
+                  <i className="ri-pencil-line icon icon--sm" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm site-intro-add-btn"
+              onClick={() => {
+                setIntroDraft('');
+                setEditingIntro(true);
+              }}
+            >
+              <i className="ri-pencil-line icon icon--sm" aria-hidden="true" />
+              <span>Add description</span>
+            </button>
+          )}
         </section>
       )}
 

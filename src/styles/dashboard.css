@@ -439,6 +439,63 @@
   border-bottom: 1px solid var(--border);
 }
 
+.site-intro--empty {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+}
+
+.site-intro-view {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.site-intro-content {
+  min-width: 0;
+  flex: 1;
+}
+
+.site-intro-edit-btn {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.site-intro-edit-btn:hover {
+  color: var(--ink);
+}
+
+.site-intro-add-btn {
+  color: var(--ink-muted);
+  padding-left: 0;
+}
+
+.site-intro-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.site-intro-textarea {
+  font-family: var(--font-sans);
+  min-height: 84px;
+}
+
+.site-intro-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.site-intro-editor-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
 .site-intro .prose {
   font-size: 14px;
   line-height: 1.7;
