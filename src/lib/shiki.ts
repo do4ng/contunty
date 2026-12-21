@@ -69,13 +69,22 @@ export function normalizeLang(raw?: string): string {
   return LANG_ALIASES[cleaned] ?? cleaned;
 }
 
-function cacheKey(code: string, lang: string): string {
+export function codeBlockCacheKey(code: string, rawLang?: string): string {
+  const lang = normalizeLang(rawLang);
   return `${lang}\0${code}`;
 }
 
 export function getCachedHighlightedCode(code: string, rawLang?: string): string | null {
-  const lang = normalizeLang(rawLang);
-  return htmlCache.get(cacheKey(code, lang)) ?? null;
+  return htmlCache.get(codeBlockCacheKey(code, rawLang)) ?? null;
+}
+
+export function seedHighlightedCode(entries?: Record<string, string> | null): void {
+  if (!entries) return;
+  for (const [key, html] of Object.entries(entries)) {
+    if (typeof html === 'string' && !htmlCache.has(key)) {
+      htmlCache.set(key, html);
+    }
+  }
 }
 
 async function getHighlighter(): Promise<HighlighterCore> {
@@ -134,7 +143,7 @@ async function ensureLanguageLoaded(highlighter: HighlighterCore, lang: string):
 
 export async function highlightCode(code: string, rawLang?: string): Promise<string> {
   const lang = normalizeLang(rawLang);
-  const key = cacheKey(code, lang);
+  const key = codeBlockCacheKey(code, lang);
   const cached = htmlCache.get(key);
   if (cached) return cached;
 
@@ -157,4 +166,68 @@ export async function highlightCode(code: string, rawLang?: string): Promise<str
   }
   htmlCache.set(key, html);
   return html;
+}
+
+/**
+ * Extracts fenced Markdown code blocks and highlights them on the server so SSR HTML
+ * ships already syntax-highlighted with zero client-side flash or Shiki download.
+ */
+export async function prehighlightMarkdownCodeBlocks(
+  markdown: string,
+): Promise<Record<string, string>> {
+  if (!markdown || (!markdown.includes('```') && !markdown.includes('~~~'))) {
+    return {};
+  }
+
+  const lines = markdown.split(/\r?\n/);
+  const blocks: Array<{ code: string; lang: string; key: string }> = [];
+  const seen = new Set<string>();
+
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let currentLang = '';
+  let buffer: string[] = [];
+
+  for (const line of lines) {
+    if (!inFence) {
+      const openMatch = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+      if (openMatch) {
+        inFence = true;
+        fenceChar = openMatch[1][0];
+        fenceLen = openMatch[1].length;
+        currentLang = openMatch[2].trim().split(/\s+/)[0] || '';
+        buffer = [];
+      }
+      continue;
+    }
+
+    const closeRegex = new RegExp(`^\\s{0,3}${fenceChar}{${fenceLen},}\\s*$`);
+    if (closeRegex.test(line)) {
+      const code = buffer.join('\n');
+      const key = codeBlockCacheKey(code, currentLang);
+      if (!seen.has(key)) {
+        seen.add(key);
+        blocks.push({ code, lang: currentLang, key });
+      }
+      inFence = false;
+      buffer = [];
+    } else {
+      buffer.push(line);
+    }
+  }
+
+  if (blocks.length === 0) return {};
+
+  const out: Record<string, string> = {};
+  await Promise.all(
+    blocks.map(async ({ code, lang, key }) => {
+      try {
+        out[key] = await highlightCode(code, lang);
+      } catch {
+        // Non-fatal: client or plain fallback handles it
+      }
+    }),
+  );
+  return out;
 }

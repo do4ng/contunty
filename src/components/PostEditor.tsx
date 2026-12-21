@@ -27,6 +27,7 @@ interface PostEditorProps {
   initialDirectory?: string;
   initialMetadata?: PostMetadata;
   initialPublished?: boolean;
+  initialHighlightedBlocks?: Record<string, string>;
   settings?: AppSettings;
   onSave: (input: PostInput) => Promise<void>;
   onRegenerateTitle?: () => string;
@@ -108,6 +109,7 @@ export function PostEditor({
   initialDirectory = '',
   initialMetadata,
   initialPublished = false,
+  initialHighlightedBlocks,
   settings = DEFAULT_SETTINGS,
   onSave,
   onRegenerateTitle,
@@ -1212,7 +1214,11 @@ export function PostEditor({
 
           {showPreviewPane && (
             <div className="preview-pane">
-              <MarkdownPreview title={title} content={content} />
+              <MarkdownPreview
+                title={title}
+                content={content}
+                highlightedBlocks={initialHighlightedBlocks}
+              />
             </div>
           )}
         </div>

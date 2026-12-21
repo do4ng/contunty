@@ -5,6 +5,7 @@ import { AppShell } from '../../src/components/AppShell';
 import { MarkdownPreview } from '../../src/components/MarkdownPreview';
 import { PostEditor } from '../../src/components/PostEditor';
 import { ACCESS_TOKEN_COOKIE, RequireAuth, useAuth, type ServerAuthState } from '../../src/lib/auth';
+import { prehighlightMarkdownCodeBlocks } from '../../src/lib/shiki';
 import { getDataStore, useDataStore, useSettings } from '../../src/lib/store';
 import { formatUpdatedAt } from '../../src/lib/template';
 import type { Post, PostInput, PostMetadata } from '../../src/types/database';
@@ -19,6 +20,7 @@ interface ContentServerProps {
   siteInfo: ServerSiteInfo;
   serverAuth: ServerAuthState;
   serverChecked?: boolean;
+  highlightedBlocks?: Record<string, string>;
 }
 
 interface ContentPageProps {
@@ -278,11 +280,16 @@ export async function getServerSideProps({
       }
     }
 
+    const highlightedBlocks = initialPost?.content
+      ? await prehighlightMarkdownCodeBlocks(initialPost.content)
+      : undefined;
+
     return {
       initialPost,
       siteInfo,
       serverAuth: { isAuthenticated, guestAccess },
       serverChecked: true,
+      highlightedBlocks,
     };
   } catch {
     return fallback;
@@ -295,12 +302,14 @@ function ContentView({
   serverSiteInfo,
   serverAuth,
   serverChecked,
+  highlightedBlocks,
 }: {
   idOrSlug: string;
   serverPost: Post | null;
   serverSiteInfo?: ServerSiteInfo;
   serverAuth?: ServerAuthState;
   serverChecked?: boolean;
+  highlightedBlocks?: Record<string, string>;
 }) {
   const { isGuest, loading: authLoading } = useAuth();
   const effectiveIsGuest = authLoading
@@ -560,7 +569,7 @@ function ContentView({
             </ul>
           )}
 
-          <MarkdownPreview content={post.content} />
+          <MarkdownPreview content={post.content} highlightedBlocks={highlightedBlocks} />
         </AppShell>
       </>
     );
@@ -579,6 +588,7 @@ function ContentView({
         initialDirectory={post.directory}
         initialMetadata={post.metadata}
         initialPublished={post.is_published}
+        initialHighlightedBlocks={highlightedBlocks}
         settings={settings}
         onSave={handleSave}
         saving={saving}
@@ -597,6 +607,7 @@ export default function ContentPage({ props, params }: ContentPageProps) {
   const serverSiteInfo = props?.siteInfo;
   const serverAuth = props?.serverAuth;
   const serverChecked = props?.serverChecked ?? false;
+  const highlightedBlocks = props?.highlightedBlocks;
   const ssrTitle = serverPost
     ? `${serverPost.title} - ${serverSiteInfo?.site_title ?? 'contunty'}`
     : `${serverSiteInfo?.site_title ?? 'contunty'} - contunty`;
@@ -616,6 +627,7 @@ export default function ContentPage({ props, params }: ContentPageProps) {
           serverSiteInfo={serverSiteInfo}
           serverAuth={serverAuth}
           serverChecked={serverChecked}
+          highlightedBlocks={highlightedBlocks}
         />
       </RequireAuth>
     </>

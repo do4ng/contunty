@@ -2,11 +2,18 @@ import React, { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'sendary/components';
-import { getCachedHighlightedCode, highlightCode, normalizeLang } from '../lib/shiki';
+import {
+  codeBlockCacheKey,
+  getCachedHighlightedCode,
+  highlightCode,
+  normalizeLang,
+  seedHighlightedCode,
+} from '../lib/shiki';
 
 interface MarkdownPreviewProps {
   title?: string;
   content: string;
+  highlightedBlocks?: Record<string, string>;
 }
 
 interface ActiveImage {
@@ -27,18 +34,26 @@ function extractText(node: React.ReactNode): string {
   return '';
 }
 
-function ShikiCodeBlock({ code, rawLang }: { code: string; rawLang?: string }) {
+function ShikiCodeBlock({
+  code,
+  rawLang,
+  initialHtml,
+}: {
+  code: string;
+  rawLang?: string;
+  initialHtml?: string | null;
+}) {
   const displayLang = rawLang?.replace(/^language-/, '').trim() || '';
   const normalized = normalizeLang(rawLang);
-  const [html, setHtml] = useState<string | null>(() =>
-    getCachedHighlightedCode(code, normalized),
+  const [html, setHtml] = useState<string | null>(
+    () => initialHtml ?? getCachedHighlightedCode(code, normalized),
   );
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    const cached = getCachedHighlightedCode(code, normalized);
-    if (cached) {
-      setHtml(cached);
+    const precomputed = initialHtml ?? getCachedHighlightedCode(code, normalized);
+    if (precomputed) {
+      setHtml(precomputed);
       return;
     }
 
@@ -56,7 +71,7 @@ function ShikiCodeBlock({ code, rawLang }: { code: string; rawLang?: string }) {
     return () => {
       cancelled = true;
     };
-  }, [code, normalized]);
+  }, [code, normalized, initialHtml]);
 
   async function handleCopy() {
     try {
@@ -96,10 +111,14 @@ function ShikiCodeBlock({ code, rawLang }: { code: string; rawLang?: string }) {
   );
 }
 
-export function MarkdownPreview({ title, content }: MarkdownPreviewProps) {
+export function MarkdownPreview({ title, content, highlightedBlocks }: MarkdownPreviewProps) {
   const [activeImage, setActiveImage] = useState<ActiveImage | null>(null);
   const hasContent = content.trim().length > 0;
   const hasTitle = Boolean(title && title.trim().length > 0);
+
+  useEffect(() => {
+    seedHighlightedCode(highlightedBlocks);
+  }, [highlightedBlocks]);
 
   useEffect(() => {
     if (!activeImage) return;
@@ -166,7 +185,15 @@ export function MarkdownPreview({ title, content }: MarkdownPreviewProps) {
                           .split(/\s+/)
                           .find((cls) => cls.startsWith('language-'))
                       : undefined;
-                  return <ShikiCodeBlock code={codeText} rawLang={rawLang} />;
+                  const key = codeBlockCacheKey(codeText, rawLang);
+                  const precomputed = highlightedBlocks?.[key] ?? null;
+                  return (
+                    <ShikiCodeBlock
+                      code={codeText}
+                      rawLang={rawLang}
+                      initialHtml={precomputed}
+                    />
+                  );
                 }
                 return <pre>{children}</pre>;
               },
