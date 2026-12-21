@@ -24,7 +24,6 @@ export default function LoginPage() {
   const [mode, setMode] = useState<AuthMode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,11 +66,10 @@ export default function LoginPage() {
     };
   }, [guestPopoverOpen]);
 
-  function switchMode(next: AuthMode) {
-    setMode(next);
+  function toggleMode() {
+    setMode((prev) => (prev === 'signin' ? 'signup' : 'signin'));
     setError(null);
     setNotice(null);
-    setConfirmPassword('');
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -79,15 +77,9 @@ export default function LoginPage() {
     setError(null);
     setNotice(null);
 
-    if (mode === 'signup') {
-      if (password.length < 6) {
-        setError('Password must be at least 6 characters.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError('Passwords do not match.');
-        return;
-      }
+    if (mode === 'signup' && password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
     }
 
     setSubmitting(true);
@@ -103,11 +95,8 @@ export default function LoginPage() {
         if (result.error) {
           setError(result.error);
         } else if (result.needsEmailConfirm) {
-          setNotice(
-            'Account created. Check your email to confirm your address, then wait for an admin to approve your access.',
-          );
+          setNotice('Account created. Confirm your email, then wait for admin approval.');
           setPassword('');
-          setConfirmPassword('');
           setMode('signin');
         }
       }
@@ -125,7 +114,7 @@ export default function LoginPage() {
       if (updated?.status === 'approved') {
         void router.replace('/');
       } else if (updated?.status === 'rejected') {
-        setError('Your access request was not approved by an admin.');
+        setError('Your access request was declined.');
       } else {
         setNotice('Still pending admin approval.');
       }
@@ -139,7 +128,7 @@ export default function LoginPage() {
   return (
     <>
       <Head>
-        <title>{mode === 'signup' ? 'Sign up - contunty' : 'Sign in - contunty'}</title>
+        <title>{mode === 'signup' ? 'Request access - contunty' : 'Sign in - contunty'}</title>
       </Head>
 
       <div className="login-wrapper">
@@ -156,26 +145,9 @@ export default function LoginPage() {
               </h1>
               <p className="login-desc">
                 {isRejected
-                  ? 'Your account does not have permission to access this workspace.'
-                  : 'An admin must approve your account before you can collaborate.'}
+                  ? `Access for ${user?.email ?? 'this account'} was declined.`
+                  : `${user?.email ?? 'Your account'} is waiting for admin approval.`}
               </p>
-
-              <div
-                className={`notice${isRejected ? ' notice--error' : ''}`}
-                role="status"
-                style={{ marginBottom: 20 }}
-              >
-                {isRejected ? (
-                  <>
-                    Access for <strong>{user?.email}</strong> was declined by an admin.
-                  </>
-                ) : (
-                  <>
-                    Signed in as <strong>{user?.email}</strong>. Waiting for an admin to
-                    approve your signup in <strong>Settings → Members</strong>.
-                  </>
-                )}
-              </div>
 
               {error && (
                 <div className="notice notice--error" role="alert" style={{ marginBottom: 16 }}>
@@ -204,10 +176,7 @@ export default function LoginPage() {
                         <span>Checking…</span>
                       </span>
                     ) : (
-                      <>
-                        <i className="ri-refresh-line icon" aria-hidden="true" />
-                        <span>Check approval status</span>
-                      </>
+                      <span>Check status</span>
                     )}
                   </button>
                 )}
@@ -218,7 +187,6 @@ export default function LoginPage() {
                   onClick={() => void signOut()}
                   style={{ width: '100%', height: 38 }}
                 >
-                  <i className="ri-logout-box-r-line icon" aria-hidden="true" />
                   <span>Sign out</span>
                 </button>
               </div>
@@ -228,49 +196,25 @@ export default function LoginPage() {
               <h1 className="login-heading">
                 {mode === 'signup' ? 'Request access' : 'Sign in'}
               </h1>
-              <p className="login-desc">
-                {mode === 'signup'
-                  ? 'Create an account. An admin must approve your signup before you can sign in.'
-                  : 'Collaborator and admin access for your blog.'}
-              </p>
-
-              <div className="login-mode-tabs" role="tablist" aria-label="Authentication mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'signin'}
-                  className={`login-mode-tab${mode === 'signin' ? ' login-mode-tab--active' : ''}`}
-                  onClick={() => switchMode('signin')}
-                >
-                  Sign in
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'signup'}
-                  className={`login-mode-tab${mode === 'signup' ? ' login-mode-tab--active' : ''}`}
-                  onClick={() => switchMode('signup')}
-                >
-                  Sign up
-                </button>
-              </div>
+              {mode === 'signup' && (
+                <p className="login-desc">New accounts require admin approval.</p>
+              )}
 
               {!configured && (
-                <div className="notice notice--error" style={{ marginBottom: 20 }}>
-                  Supabase is not configured. Copy <code>.env.local.example</code> to{' '}
-                  <code>.env.local</code> and set <code>VITE_SUPABASE_URL</code> and{' '}
-                  <code>VITE_SUPABASE_ANON_KEY</code>.
+                <div className="notice notice--error" style={{ marginBottom: 16 }}>
+                  Supabase is not configured. Set <code>VITE_SUPABASE_URL</code> and{' '}
+                  <code>VITE_SUPABASE_ANON_KEY</code> in <code>.env.local</code>.
                 </div>
               )}
 
               {error && (
-                <div className="notice notice--error" role="alert" style={{ marginBottom: 20 }}>
+                <div className="notice notice--error" role="alert" style={{ marginBottom: 16 }}>
                   {error}
                 </div>
               )}
 
               {notice && (
-                <div className="notice" role="status" style={{ marginBottom: 20 }}>
+                <div className="notice" role="status" style={{ marginBottom: 16 }}>
                   {notice}
                 </div>
               )}
@@ -309,25 +253,6 @@ export default function LoginPage() {
                   />
                 </div>
 
-                {mode === 'signup' && (
-                  <div className="field">
-                    <label htmlFor="login-confirm-password" className="field-label">
-                      Confirm password
-                    </label>
-                    <input
-                      id="login-confirm-password"
-                      type="password"
-                      className="input"
-                      autoComplete="new-password"
-                      required
-                      minLength={6}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      disabled={submitting || loading}
-                    />
-                  </div>
-                )}
-
                 <button
                   type="submit"
                   className="btn btn--primary"
@@ -339,19 +264,18 @@ export default function LoginPage() {
                       <span className="spinner spinner--sm" aria-hidden="true" />
                       <span>{mode === 'signup' ? 'Requesting…' : 'Signing in…'}</span>
                     </span>
-                  ) : mode === 'signup' ? (
-                    <>
-                      <i className="ri-user-add-line icon" aria-hidden="true" />
-                      <span>Request access</span>
-                    </>
                   ) : (
-                    <>
-                      <i className="ri-login-box-line icon" aria-hidden="true" />
-                      <span>Sign in</span>
-                    </>
+                    <span>{mode === 'signup' ? 'Request access' : 'Sign in'}</span>
                   )}
                 </button>
               </form>
+
+              <p className="login-switch">
+                {mode === 'signup' ? 'Already have an account? ' : 'Need an account? '}
+                <button type="button" className="login-switch-btn" onClick={toggleMode}>
+                  {mode === 'signup' ? 'Sign in' : 'Request access'}
+                </button>
+              </p>
             </>
           )}
 
@@ -400,8 +324,7 @@ export default function LoginPage() {
             )}
           </div>
 
-          <p className="login-guide">
-            Need help with your account?{' '}
+          <p className="login-footer">
             <a
               href="https://contunty.vercel.app/c/admin-sign-in"
               target="_blank"
@@ -410,17 +333,16 @@ export default function LoginPage() {
             >
               Account guide
             </a>
-          </p>
-
-          <p className="login-footer">
-            Made with ✨{' '}
+            <span className="login-footer-sep" aria-hidden="true">
+              ·
+            </span>
             <a
               href="https://github.com/do4ng/contunty"
               target="_blank"
               rel="noopener noreferrer"
               className="login-footer-link"
             >
-              contunty.
+              contunty
             </a>
           </p>
         </div>
