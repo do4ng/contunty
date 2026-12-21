@@ -126,6 +126,18 @@ export default function LoginPage() {
             </div>
           )}
 
+          <p className="login-guide">
+            Need help with your account?{' '}
+            <a
+              href="https://contunty.vercel.app/c/admin-sign-in"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="login-footer-link"
+            >
+              Account guide
+            </a>
+          </p>
+
           <p className="login-footer">
             Made with ✨{' '}
             <a
