@@ -672,6 +672,11 @@ function DashboardContent() {
                         .loadPostById(post.slug)
                         .catch(() => {});
                     }}
+                    onTouchStart={() => {
+                      void getDataStore()
+                        .loadPostById(post.slug)
+                        .catch(() => {});
+                    }}
                     onDragStart={isGuest ? undefined : (e) => handlePostDragStart(e, post.id)}
                     onDragOver={canReorder ? (e) => handlePostDragOver(e, post.id) : undefined}
                     onDragLeave={canReorder ? () => handlePostDragLeave(post.id) : undefined}
