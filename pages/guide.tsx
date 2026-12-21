@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Head } from 'sendary/components';
 import { AppShell } from '../src/components/AppShell';
 import { RequireAuth } from '../src/lib/auth';
+import { getCachedHighlightedCode, highlightCode } from '../src/lib/shiki';
 import { useSettings } from '../src/lib/store';
 
 type GuideTab = 'overview' | 'sdk' | 'rest' | 'security' | 'agent';
@@ -9,10 +10,35 @@ type GuideTab = 'overview' | 'sdk' | 'rest' | 'security' | 'agent';
 interface CodeCardProps {
   title: string;
   code: string;
+  lang: string;
 }
 
-function CodeCard({ title, code }: CodeCardProps) {
+function CodeCard({ title, code, lang }: CodeCardProps) {
   const [copied, setCopied] = useState(false);
+  const [html, setHtml] = useState<string | null>(() => getCachedHighlightedCode(code, lang));
+
+  useEffect(() => {
+    const cached = getCachedHighlightedCode(code, lang);
+    if (cached) {
+      setHtml(cached);
+      return;
+    }
+
+    let cancelled = false;
+    void highlightCode(code, lang)
+      .then((result) => {
+        if (!cancelled) {
+          setHtml(result);
+        }
+      })
+      .catch(() => {
+        // Keep plain fallback code block if highlighting fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [code, lang]);
 
   async function handleCopy() {
     try {
@@ -36,9 +62,13 @@ function CodeCard({ title, code }: CodeCardProps) {
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
-      <pre>
-        <code>{code}</code>
-      </pre>
+      {html ? (
+        <div className="prose-shiki" dangerouslySetInnerHTML={{ __html: html }} />
+      ) : (
+        <pre>
+          <code>{code}</code>
+        </pre>
+      )}
     </div>
   );
 }
@@ -372,7 +402,7 @@ const { data: post } = await supabase
               Install <code>@supabase/supabase-js</code> in your blog repository and query
               published rows at build time (SSG) or on demand.
             </p>
-            <CodeCard title="lib/blog.ts" code={sdkListCode} />
+            <CodeCard title="lib/blog.ts" code={sdkListCode} lang="ts" />
           </div>
 
           <div className="guide-block">
@@ -381,7 +411,7 @@ const { data: post } = await supabase
               Pair the helper above with <code>getStaticParams</code> and{' '}
               <code>getStaticProps</code> to pre-render every published post into static HTML.
             </p>
-            <CodeCard title="pages/posts/[slug].tsx" code={sendarySsgCode} />
+            <CodeCard title="pages/posts/[slug].tsx" code={sendarySsgCode} lang="tsx" />
           </div>
         </div>
       )}
@@ -394,12 +424,12 @@ const { data: post } = await supabase
               Every Supabase table is exposed over PostgREST. Pass your public{' '}
               <code>anon</code> key in the <code>apikey</code> header to fetch JSON directly.
             </p>
-            <CodeCard title="curl" code={restCurlCode} />
+            <CodeCard title="curl" code={restCurlCode} lang="bash" />
           </div>
 
           <div className="guide-block">
             <h2 className="section-heading">Browser / Node fetch</h2>
-            <CodeCard title="fetch.ts" code={restFetchCode} />
+            <CodeCard title="fetch.ts" code={restFetchCode} lang="ts" />
           </div>
         </div>
       )}
@@ -436,7 +466,7 @@ const { data: post } = await supabase
               For defense-in-depth on a single-owner CMS, replace{' '}
               <code>(select auth.uid()) is not null</code> with your exact user UUID.
             </p>
-            <CodeCard title="supabase/hardening.sql" code={rlsHardeningCode} />
+            <CodeCard title="supabase/hardening.sql" code={rlsHardeningCode} lang="sql" />
           </div>
         </div>
       )}
@@ -466,7 +496,7 @@ const { data: post } = await supabase
                 <span>Download .md</span>
               </button>
             </div>
-            <CodeCard title="contunty-db-guide.md" code={agentContextMarkdown} />
+            <CodeCard title="contunty-db-guide.md" code={agentContextMarkdown} lang="markdown" />
           </div>
         </div>
       )}
