@@ -10,6 +10,7 @@ interface AuthState {
   session: Session | null;
   user: User | null;
   member: Member | null;
+  memberLoading: boolean;
   guestAccess: boolean;
   loading: boolean;
   configured: boolean;
@@ -39,6 +40,7 @@ const SERVER_SNAPSHOT: AuthState = {
   session: null,
   user: null,
   member: null,
+  memberLoading: false,
   guestAccess: false,
   loading: true,
   configured: isSupabaseConfigured(),
@@ -97,6 +99,7 @@ function createAuthStore(): AuthStore {
     session: null,
     user: null,
     member: null,
+    memberLoading: false,
     guestAccess: cachedGuestAccess,
     loading: true,
     configured,
@@ -152,16 +155,20 @@ function createAuthStore(): AuthStore {
           session: null,
           user: null,
           member: null,
+          memberLoading: false,
         });
         return;
       }
 
+      const sameUserLoaded = state.member?.user_id === nextSession.user.id;
       emit({
         session: nextSession,
         user: nextSession.user,
+        memberLoading: !sameUserLoaded,
       });
 
       void fetchMemberSafe(nextSession.user.id).then((member) => {
+        if (state.session?.user.id !== nextSession.user.id) return;
         const approved = member?.status === 'approved';
         if (approved && !wasApproved) {
           void getDataStore()
@@ -173,6 +180,7 @@ function createAuthStore(): AuthStore {
         }
         emit({
           member,
+          memberLoading: false,
           ...(approved ? { guestAccess: false } : {}),
         });
       });
@@ -228,6 +236,7 @@ function createAuthStore(): AuthStore {
             session: existingSession,
             user: existingSession.user,
             member,
+            memberLoading: false,
             guestAccess: approved ? false : guestAllowed,
             loading: false,
           });
@@ -250,6 +259,7 @@ function createAuthStore(): AuthStore {
           session: null,
           user: null,
           member: null,
+          memberLoading: false,
           guestAccess: guestAllowed,
           loading: false,
         });
@@ -285,6 +295,7 @@ function createAuthStore(): AuthStore {
       session: data.session,
       user: data.session?.user ?? null,
       member,
+      memberLoading: false,
       ...(approved ? { guestAccess: false } : {}),
     });
 
@@ -327,6 +338,7 @@ function createAuthStore(): AuthStore {
         session: data.session,
         user: data.session.user,
         member,
+        memberLoading: false,
         ...(approved ? { guestAccess: false } : {}),
       });
 
@@ -360,6 +372,7 @@ function createAuthStore(): AuthStore {
 
     emit({
       member,
+      memberLoading: false,
       ...(approved ? { guestAccess: false } : {}),
     });
 
@@ -382,7 +395,13 @@ function createAuthStore(): AuthStore {
     syncAccessTokenCookie(null);
     clearDataStore();
     const guestAllowed = await checkGuestAccess();
-    emit({ session: null, user: null, member: null, guestAccess: guestAllowed });
+    emit({
+      session: null,
+      user: null,
+      member: null,
+      memberLoading: false,
+      guestAccess: guestAllowed,
+    });
   }
 
   return {
@@ -442,9 +461,13 @@ export function useAuth() {
   const isApproved = Boolean(snapshot.session && snapshot.member?.status === 'approved');
   const isAdmin = Boolean(isApproved && snapshot.member?.role === 'admin');
   const isPending = Boolean(
-    snapshot.session && (!snapshot.member || snapshot.member.status === 'pending'),
+    snapshot.session &&
+      !snapshot.memberLoading &&
+      (!snapshot.member || snapshot.member.status === 'pending'),
   );
-  const isRejected = Boolean(snapshot.session && snapshot.member?.status === 'rejected');
+  const isRejected = Boolean(
+    snapshot.session && !snapshot.memberLoading && snapshot.member?.status === 'rejected',
+  );
 
   return {
     ...snapshot,

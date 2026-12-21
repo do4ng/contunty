@@ -269,12 +269,18 @@ const SORT_OPTIONS: ReadonlyArray<{ value: SortMode; label: string; icon: string
 
 function DashboardContent({
   serverSiteInfo,
+  serverAuth,
   highlightedIntroBlocks,
 }: {
   serverSiteInfo?: ServerSiteInfo;
+  serverAuth?: ServerAuthState;
   highlightedIntroBlocks?: Record<string, string>;
 }) {
-  const { isGuest, isAdmin } = useAuth();
+  const { isApproved, isAdmin, loading: authLoading } = useAuth();
+  const effectiveIsApproved = authLoading
+    ? Boolean(serverAuth?.isAuthenticated)
+    : isApproved;
+  const isGuest = !effectiveIsApproved;
   const {
     posts,
     loaded,
@@ -293,7 +299,7 @@ function DashboardContent({
     settings,
     loaded: settingsLoaded,
     save: saveSettings,
-  } = useSettings(!isGuest);
+  } = useSettings(effectiveIsApproved);
 
   const siteTitle =
     settings.site_title !== 'contunty'
@@ -584,7 +590,7 @@ function DashboardContent({
     }
   }
 
-  const showInitialLoading = !loaded && loading;
+  const showInitialLoading = !loaded && (loading || !loadError);
   const error = actionError || loadError;
   const writeHref =
     selectedDir && selectedDir !== '__all__'
@@ -1221,6 +1227,7 @@ export default function IndexPage({ props }: IndexPageProps) {
       <RequireAuth allowGuest initialAuth={serverChecked ? serverAuth : undefined}>
         <DashboardContent
           serverSiteInfo={serverSiteInfo}
+          serverAuth={serverAuth}
           highlightedIntroBlocks={highlightedIntroBlocks}
         />
       </RequireAuth>

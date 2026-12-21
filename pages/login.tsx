@@ -12,6 +12,7 @@ export default function LoginPage() {
     isApproved,
     isPending,
     isRejected,
+    memberLoading,
     guestAccess,
     loading,
     configured,
@@ -123,7 +124,8 @@ export default function LoginPage() {
     }
   }
 
-  const awaitingApproval = !loading && Boolean(session) && (isPending || isRejected);
+  const awaitingApproval =
+    !loading && !memberLoading && !submitting && Boolean(session) && (isPending || isRejected);
 
   return (
     <>
