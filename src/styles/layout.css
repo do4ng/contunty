@@ -136,6 +136,11 @@
   position: relative;
 }
 
+.content-menu-backdrop,
+.content-menu-header {
+  display: none;
+}
+
 .content-menu {
   position: absolute;
   top: calc(100% + 6px);

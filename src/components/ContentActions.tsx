@@ -37,7 +37,7 @@ export function ContentActions({
   useEffect(() => {
     if (!openMenu) return;
 
-    function handleMouseDown(event: MouseEvent) {
+    function handlePointerDown(event: MouseEvent | TouchEvent) {
       if (!containerRef.current?.contains(event.target as Node | null)) {
         setOpenMenu(null);
       }
@@ -49,10 +49,12 @@ export function ContentActions({
       }
     }
 
-    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown, { passive: true });
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [openMenu]);
@@ -142,6 +144,14 @@ export function ContentActions({
         </span>
       )}
 
+      {openMenu && (
+        <div
+          className="content-menu-backdrop"
+          aria-hidden="true"
+          onClick={() => setOpenMenu(null)}
+        />
+      )}
+
       {allowShare && hasSlug && (
         <div className="content-menu-wrap">
           <button
@@ -151,6 +161,7 @@ export function ContentActions({
             aria-expanded={openMenu === 'share'}
             onClick={() => setOpenMenu((prev) => (prev === 'share' ? null : 'share'))}
             title="Share content"
+            aria-label="Share content"
           >
             <i className="ri-share-line icon icon--sm" aria-hidden="true" />
             <span className={compactLabels ? 'hide-xs' : undefined}>Share</span>
@@ -158,6 +169,17 @@ export function ContentActions({
 
           {openMenu === 'share' && (
             <div className="content-menu" role="menu" aria-label="Share options">
+              <div className="content-menu-header">
+                <span className="content-menu-title">Share</span>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm content-menu-close"
+                  onClick={() => setOpenMenu(null)}
+                  aria-label="Close share menu"
+                >
+                  <i className="ri-close-line icon" aria-hidden="true" />
+                </button>
+              </div>
               <button
                 type="button"
                 className="content-menu-item"
@@ -202,6 +224,7 @@ export function ContentActions({
           aria-expanded={openMenu === 'export'}
           onClick={() => setOpenMenu((prev) => (prev === 'export' ? null : 'export'))}
           title="Export content"
+          aria-label="Export content"
         >
           <i className="ri-download-2-line icon icon--sm" aria-hidden="true" />
           <span className={compactLabels ? 'hide-xs' : undefined}>Export</span>
@@ -209,6 +232,17 @@ export function ContentActions({
 
         {openMenu === 'export' && (
           <div className="content-menu" role="menu" aria-label="Export options">
+            <div className="content-menu-header">
+              <span className="content-menu-title">Export</span>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm content-menu-close"
+                onClick={() => setOpenMenu(null)}
+                aria-label="Close export menu"
+              >
+                <i className="ri-close-line icon" aria-hidden="true" />
+              </button>
+            </div>
             <button
               type="button"
               className="content-menu-item"
