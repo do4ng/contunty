@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'sendary/components';
+import { getCachedHighlightedCode, highlightCode, normalizeLang } from '../lib/shiki';
 
 interface MarkdownPreviewProps {
   title?: string;
@@ -11,6 +12,88 @@ interface MarkdownPreviewProps {
 interface ActiveImage {
   src: string;
   alt: string;
+}
+
+function extractText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractText).join('');
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return extractText(node.props.children);
+  }
+  return '';
+}
+
+function ShikiCodeBlock({ code, rawLang }: { code: string; rawLang?: string }) {
+  const displayLang = rawLang?.replace(/^language-/, '').trim() || '';
+  const normalized = normalizeLang(rawLang);
+  const [html, setHtml] = useState<string | null>(() =>
+    getCachedHighlightedCode(code, normalized),
+  );
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const cached = getCachedHighlightedCode(code, normalized);
+    if (cached) {
+      setHtml(cached);
+      return;
+    }
+
+    let cancelled = false;
+    void highlightCode(code, normalized)
+      .then((result) => {
+        if (!cancelled) {
+          setHtml(result);
+        }
+      })
+      .catch(() => {
+        // Keep plain fallback code block if highlighting fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [code, normalized]);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard API unavailable
+    }
+  }
+
+  return (
+    <div className="prose-codeblock">
+      <div className="prose-codeblock-header">
+        <span className="prose-codeblock-lang">{displayLang || 'text'}</span>
+        <button
+          type="button"
+          className="prose-codeblock-copy"
+          onClick={() => void handleCopy()}
+          aria-label="Copy code"
+        >
+          <i
+            className={`${copied ? 'ri-check-line' : 'ri-file-copy-line'} icon icon--sm`}
+            aria-hidden="true"
+          />
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      {html ? (
+        <div className="prose-shiki" dangerouslySetInnerHTML={{ __html: html }} />
+      ) : (
+        <pre className="prose-shiki-fallback">
+          <code>{code}</code>
+        </pre>
+      )}
+    </div>
+  );
 }
 
 export function MarkdownPreview({ title, content }: MarkdownPreviewProps) {
@@ -70,6 +153,22 @@ export function MarkdownPreview({ title, content }: MarkdownPreviewProps) {
                     onClick={() => setActiveImage({ src, alt: alt ?? '' })}
                   />
                 );
+              },
+              pre({ children }) {
+                const child = Array.isArray(children) ? children[0] : children;
+                if (
+                  React.isValidElement<{ className?: string; children?: React.ReactNode }>(child)
+                ) {
+                  const codeText = extractText(child.props.children).replace(/\n$/, '');
+                  const rawLang =
+                    typeof child.props.className === 'string'
+                      ? child.props.className
+                          .split(/\s+/)
+                          .find((cls) => cls.startsWith('language-'))
+                      : undefined;
+                  return <ShikiCodeBlock code={codeText} rawLang={rawLang} />;
+                }
+                return <pre>{children}</pre>;
               },
               table({ children, ...rest }) {
                 return (
