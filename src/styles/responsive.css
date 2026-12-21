@@ -17,9 +17,12 @@
     border-right: 1px solid var(--border);
   }
 
-  .editor-pane,
-  .preview-pane {
+  .editor-pane {
     padding: 28px 32px;
+  }
+
+  .preview-pane {
+    padding: 28px 32px 35dvh;
   }
 
   .editor-meta {
@@ -234,9 +237,12 @@
     gap: 6px;
   }
 
-  .editor-pane,
-  .preview-pane {
+  .editor-pane {
     padding: 16px 14px calc(32px + env(safe-area-inset-bottom));
+  }
+
+  .preview-pane {
+    padding: 16px 14px calc(35dvh + env(safe-area-inset-bottom));
   }
 
   .quick-toolbar {

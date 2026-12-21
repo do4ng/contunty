@@ -575,9 +575,9 @@
 .editor-textarea {
   grid-area: 1 / 1;
   width: 100%;
-  min-height: 55dvh;
+  min-height: 60dvh;
   margin: 0;
-  padding: 0;
+  padding: 0 0 45dvh;
   border: none;
   font-family: var(--font-mono);
   font-size: var(--editor-font-size, 14px);
@@ -739,7 +739,7 @@
 }
 
 .preview-pane {
-  padding: 20px;
+  padding: 20px 20px 35dvh;
   min-width: 0;
   background: var(--bg);
 }
