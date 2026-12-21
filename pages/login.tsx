@@ -336,13 +336,14 @@ export default function LoginPage() {
             <span className="login-footer-sep" aria-hidden="true">
               ·
             </span>
+            Made with ✨{' '}
             <a
               href="https://github.com/do4ng/contunty"
               target="_blank"
               rel="noopener noreferrer"
               className="login-footer-link"
             >
-              contunty
+              contunty.
             </a>
           </p>
         </div>
