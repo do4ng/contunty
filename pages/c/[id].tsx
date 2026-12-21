@@ -344,6 +344,7 @@ function ContentView({
       }
 
       if (matchingServerPost) {
+        getDataStore().seedPost(matchingServerPost);
         setLoading(false);
         setNotFound(false);
         return;

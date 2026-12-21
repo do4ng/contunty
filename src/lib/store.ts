@@ -51,6 +51,7 @@ interface DataStore {
   updateSettings: (next: AppSettings) => Promise<AppSettings>;
   loadPosts: (force?: boolean) => Promise<PostSummary[]>;
   loadPostById: (id: string, force?: boolean) => Promise<Post | null>;
+  seedPost: (post: Post) => void;
   createPost: (input: PostInput) => Promise<Post>;
   updatePost: (id: string, input: PostInput) => Promise<Post>;
   movePost: (id: string, directory: string) => Promise<void>;
@@ -121,8 +122,8 @@ function readPersistedCache(): PersistedCache | null {
 function writePersistedCache(state: DataStoreState): void {
   if (typeof window === 'undefined') return;
   try {
-    // Cap cached full posts to the 12 most recent to keep localStorage lean
-    const entries = Object.entries(state.postsById).slice(-12);
+    // Cap cached full posts to the 30 most recent to keep localStorage lean
+    const entries = Object.entries(state.postsById).slice(-30);
     const payload: PersistedCache = {
       settings: state.settings,
       posts: state.posts,
@@ -565,6 +566,20 @@ function createDataStore(): DataStore {
     });
   }
 
+  function seedPost(post: Post) {
+    if (!post?.id) return;
+    const existing = state.postsById[post.id];
+    if (existing && existing.updated_at === post.updated_at && existing.content === post.content) {
+      return;
+    }
+    emit(
+      {
+        postsById: { ...state.postsById, [post.id]: post },
+      },
+      true,
+    );
+  }
+
   function clear() {
     settingsInFlight = null;
     publicInfoLoaded = false;
@@ -587,6 +602,7 @@ function createDataStore(): DataStore {
     updateSettings,
     loadPosts,
     loadPostById,
+    seedPost,
     createPost,
     updatePost,
     movePost,
@@ -615,6 +631,7 @@ export function getDataStore(): DataStore {
       updateSettings: async (next) => next,
       loadPosts: async () => [],
       loadPostById: async () => null,
+      seedPost: () => {},
       createPost: async () => {
         throw new Error('Client only');
       },
