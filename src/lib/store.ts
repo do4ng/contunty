@@ -53,6 +53,7 @@ interface DataStore {
   updateSettings: (next: AppSettings) => Promise<AppSettings>;
   setEditorViewMode: (mode: EditorDefaultView) => void;
   loadPosts: (force?: boolean) => Promise<PostSummary[]>;
+  getCachedPost: (idOrSlug: string) => Post | null;
   loadPostById: (id: string, force?: boolean) => Promise<Post | null>;
   seedPost: (post: Post) => void;
   createPost: (input: PostInput) => Promise<Post>;
@@ -104,12 +105,19 @@ function toSummary(post: Post): PostSummary {
 }
 
 const STORAGE_CACHE_KEY = 'contunty_cache_v1';
+const POST_CACHE_PREFIX = 'contunty_post_v1:';
+const POST_CACHE_INDEX_KEY = 'contunty_post_index_v1';
+const MAX_CACHED_POSTS = 30;
 
 interface PersistedCache {
   settings?: AppSettings;
   editorViewMode?: EditorDefaultView;
   posts?: PostSummary[];
-  postsById?: Record<string, Post>;
+}
+
+interface PostCacheIndex {
+  bySlug: Record<string, string>;
+  order: string[];
 }
 
 function normalizeEditorViewMode(raw: unknown): EditorDefaultView | null {
@@ -131,13 +139,10 @@ function readPersistedCache(): PersistedCache | null {
 function writePersistedCache(state: DataStoreState): void {
   if (typeof window === 'undefined') return;
   try {
-    // Cap cached full posts to the 30 most recent to keep localStorage lean
-    const entries = Object.entries(state.postsById).slice(-30);
     const payload: PersistedCache = {
       settings: state.settings,
       ...(state.editorViewMode ? { editorViewMode: state.editorViewMode } : {}),
       posts: state.posts,
-      postsById: Object.fromEntries(entries),
     };
     window.localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(payload));
   } catch {
@@ -145,10 +150,110 @@ function writePersistedCache(state: DataStoreState): void {
   }
 }
 
+function readPostCacheIndex(): PostCacheIndex {
+  if (typeof window === 'undefined') return { bySlug: {}, order: [] };
+  try {
+    const raw = window.localStorage.getItem(POST_CACHE_INDEX_KEY);
+    if (!raw) return { bySlug: {}, order: [] };
+    const parsed = JSON.parse(raw) as Partial<PostCacheIndex>;
+    return {
+      bySlug: parsed?.bySlug && typeof parsed.bySlug === 'object' ? { ...parsed.bySlug } : {},
+      order: Array.isArray(parsed?.order)
+        ? parsed.order.filter((id): id is string => typeof id === 'string')
+        : [],
+    };
+  } catch {
+    return { bySlug: {}, order: [] };
+  }
+}
+
+function writePostCacheIndex(index: PostCacheIndex): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(POST_CACHE_INDEX_KEY, JSON.stringify(index));
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function readCachedPostFromStorage(idOrSlug: string, posts: PostSummary[]): Post | null {
+  if (typeof window === 'undefined' || !idOrSlug) return null;
+  try {
+    const index = readPostCacheIndex();
+    const resolvedId =
+      index.bySlug[idOrSlug] ??
+      posts.find((p) => p.slug === idOrSlug || p.id === idOrSlug)?.id ??
+      idOrSlug;
+    const raw = window.localStorage.getItem(`${POST_CACHE_PREFIX}${resolvedId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Post;
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.id !== 'string') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedPostToStorage(post: Post): void {
+  if (typeof window === 'undefined' || !post?.id) return;
+  try {
+    window.localStorage.setItem(`${POST_CACHE_PREFIX}${post.id}`, JSON.stringify(post));
+    const index = readPostCacheIndex();
+    for (const [slug, id] of Object.entries(index.bySlug)) {
+      if (id === post.id && slug !== post.slug) {
+        delete index.bySlug[slug];
+      }
+    }
+    if (post.slug) {
+      index.bySlug[post.slug] = post.id;
+    }
+    index.order = [...index.order.filter((id) => id !== post.id), post.id];
+    while (index.order.length > MAX_CACHED_POSTS) {
+      const evictedId = index.order.shift();
+      if (!evictedId) break;
+      window.localStorage.removeItem(`${POST_CACHE_PREFIX}${evictedId}`);
+      for (const [slug, id] of Object.entries(index.bySlug)) {
+        if (id === evictedId) delete index.bySlug[slug];
+      }
+    }
+    writePostCacheIndex(index);
+  } catch {
+    // Ignore quota or storage access errors
+  }
+}
+
+function removeCachedPostFromStorage(id: string): void {
+  if (typeof window === 'undefined' || !id) return;
+  try {
+    window.localStorage.removeItem(`${POST_CACHE_PREFIX}${id}`);
+    const index = readPostCacheIndex();
+    index.order = index.order.filter((item) => item !== id);
+    for (const [slug, mappedId] of Object.entries(index.bySlug)) {
+      if (mappedId === id) delete index.bySlug[slug];
+    }
+    writePostCacheIndex(index);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 function clearPersistedCache(): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(STORAGE_CACHE_KEY);
+    const index = readPostCacheIndex();
+    for (const id of index.order) {
+      window.localStorage.removeItem(`${POST_CACHE_PREFIX}${id}`);
+    }
+    for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(POST_CACHE_PREFIX)) {
+        window.localStorage.removeItem(key);
+      }
+    }
+    window.localStorage.removeItem(POST_CACHE_INDEX_KEY);
   } catch {
     // Ignore storage access errors
   }
@@ -163,7 +268,7 @@ function createDataStore(): DataStore {
       : DEFAULT_SETTINGS,
     editorViewMode: normalizeEditorViewMode(persisted?.editorViewMode),
     posts: Array.isArray(persisted?.posts) ? persisted.posts : [],
-    postsById: persisted?.postsById ? { ...persisted.postsById } : {},
+    postsById: {},
   };
   const listeners = new Set<() => void>();
 
@@ -300,6 +405,18 @@ function createDataStore(): DataStore {
     return postsInFlight;
   }
 
+  function getCachedPost(idOrSlug: string): Post | null {
+    if (!idOrSlug) return null;
+    if (state.postsById[idOrSlug]) {
+      return state.postsById[idOrSlug];
+    }
+    const bySlug = Object.values(state.postsById).find((p) => p.slug === idOrSlug);
+    if (bySlug) {
+      return bySlug;
+    }
+    return readCachedPostFromStorage(idOrSlug, state.posts);
+  }
+
   async function loadPostById(idOrSlug: string, force = false): Promise<Post | null> {
     if (!idOrSlug) return null;
     if (!force) {
@@ -309,6 +426,11 @@ function createDataStore(): DataStore {
       const bySlug = Object.values(state.postsById).find((p) => p.slug === idOrSlug);
       if (bySlug) {
         return bySlug;
+      }
+      const fromStorage = readCachedPostFromStorage(idOrSlug, state.posts);
+      if (fromStorage) {
+        emit({ postsById: { ...state.postsById, [fromStorage.id]: fromStorage } });
+        return fromStorage;
       }
     }
 
@@ -320,12 +442,10 @@ function createDataStore(): DataStore {
     const promise = apiGetPostById(idOrSlug)
       .then((post) => {
         if (post) {
-          emit(
-            {
-              postsById: { ...state.postsById, [post.id]: post },
-            },
-            true,
-          );
+          writeCachedPostToStorage(post);
+          emit({
+            postsById: { ...state.postsById, [post.id]: post },
+          });
         }
         return post;
       })
@@ -349,6 +469,7 @@ function createDataStore(): DataStore {
     const summary = toSummary(created);
     const nextPosts = [summary, ...state.posts.filter((p) => p.id !== created.id)];
 
+    writeCachedPostToStorage(created);
     emit(
       {
         posts: nextPosts,
@@ -368,6 +489,7 @@ function createDataStore(): DataStore {
       ? state.posts.map((p) => (p.id === id ? summary : p))
       : [summary, ...state.posts];
 
+    writeCachedPostToStorage(updated);
     emit(
       {
         posts: nextPosts,
@@ -415,6 +537,7 @@ function createDataStore(): DataStore {
     for (const { id, position } of changed) {
       if (nextById[id]) {
         nextById[id] = { ...nextById[id], position };
+        writeCachedPostToStorage(nextById[id]);
       }
     }
 
@@ -423,6 +546,9 @@ function createDataStore(): DataStore {
     try {
       await apiUpdatePostPositions(changed);
     } catch (err) {
+      for (const { id } of changed) {
+        if (prevById[id]) writeCachedPostToStorage(prevById[id]);
+      }
       emit({ posts: prevPosts, postsById: prevById }, true);
       throw err;
     }
@@ -440,12 +566,16 @@ function createDataStore(): DataStore {
     const nextById = cached
       ? { ...state.postsById, [id]: { ...cached, directory: targetDir } }
       : state.postsById;
+    if (nextById[id]) {
+      writeCachedPostToStorage(nextById[id]);
+    }
 
     emit({ posts: nextPosts, postsById: nextById }, true);
 
     try {
       await apiUpdatePostDirectory(id, targetDir);
     } catch (err) {
+      if (prevById[id]) writeCachedPostToStorage(prevById[id]);
       emit({ posts: prevPosts, postsById: prevById }, true);
       throw err;
     }
@@ -455,6 +585,7 @@ function createDataStore(): DataStore {
     await apiDeletePost(id);
     const nextById = { ...state.postsById };
     delete nextById[id];
+    removeCachedPostFromStorage(id);
 
     emit(
       {
@@ -580,15 +711,13 @@ function createDataStore(): DataStore {
   function seedPost(post: Post) {
     if (!post?.id) return;
     const existing = state.postsById[post.id];
+    writeCachedPostToStorage(post);
     if (existing && existing.updated_at === post.updated_at && existing.content === post.content) {
       return;
     }
-    emit(
-      {
-        postsById: { ...state.postsById, [post.id]: post },
-      },
-      true,
-    );
+    emit({
+      postsById: { ...state.postsById, [post.id]: post },
+    });
   }
 
   function setEditorViewMode(mode: EditorDefaultView) {
@@ -619,6 +748,7 @@ function createDataStore(): DataStore {
     updateSettings,
     setEditorViewMode,
     loadPosts,
+    getCachedPost,
     loadPostById,
     seedPost,
     createPost,
@@ -649,6 +779,7 @@ export function getDataStore(): DataStore {
       updateSettings: async (next) => next,
       setEditorViewMode: () => {},
       loadPosts: async () => [],
+      getCachedPost: () => null,
       loadPostById: async () => null,
       seedPost: () => {},
       createPost: async () => {

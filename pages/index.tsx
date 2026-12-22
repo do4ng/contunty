@@ -5,7 +5,7 @@ import { MarkdownPreview } from '../src/components/MarkdownPreview';
 import { Select } from '../src/components/Select';
 import { RequireAuth, useAuth } from '../src/lib/auth';
 import { normalizeDirectoryList } from '../src/lib/api';
-import { getDataStore, usePosts, useSettings } from '../src/lib/store';
+import { usePosts, useSettings } from '../src/lib/store';
 import { formatUpdatedAt } from '../src/lib/template';
 
 type FilterMode = 'all' | 'published' | 'draft';
@@ -856,16 +856,6 @@ function DashboardContent() {
                     key={post.id}
                     className={`post-row${isDragging ? ' post-row--dragging' : ''}${dropClass}`}
                     draggable={!isGuest}
-                    onMouseEnter={() => {
-                      void getDataStore()
-                        .loadPostById(post.slug)
-                        .catch(() => {});
-                    }}
-                    onTouchStart={() => {
-                      void getDataStore()
-                        .loadPostById(post.slug)
-                        .catch(() => {});
-                    }}
                     onDragStart={isGuest ? undefined : (e) => handlePostDragStart(e, post.id)}
                     onDragOver={canReorder ? (e) => handlePostDragOver(e, post.id) : undefined}
                     onDragLeave={canReorder ? () => handlePostDragLeave(post.id) : undefined}

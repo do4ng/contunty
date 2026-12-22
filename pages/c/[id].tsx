@@ -302,7 +302,7 @@ function ContentView({
   const cachedFromStore = idOrSlug
     ? dataState.postsById[idOrSlug] ??
       Object.values(dataState.postsById).find((p) => p.slug === idOrSlug) ??
-      null
+      getDataStore().getCachedPost(idOrSlug)
     : null;
 
   const matchingServerPost =
@@ -339,11 +339,9 @@ function ContentView({
         return;
       }
 
-      const currentState = getDataStore().getState();
-      if (
-        currentState.postsById[idOrSlug] ||
-        Object.values(currentState.postsById).some((p) => p.slug === idOrSlug)
-      ) {
+      const cached = getDataStore().getCachedPost(idOrSlug);
+      if (cached) {
+        getDataStore().seedPost(cached);
         setLoading(false);
         setNotFound(false);
         return;
