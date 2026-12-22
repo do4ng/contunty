@@ -299,11 +299,7 @@ function ContentView({
   const dataState = useDataStore();
   const { settings } = useSettings(!effectiveIsGuest);
 
-  const cachedFromStore = idOrSlug
-    ? dataState.postsById[idOrSlug] ??
-      Object.values(dataState.postsById).find((p) => p.slug === idOrSlug) ??
-      getDataStore().getCachedPost(idOrSlug)
-    : null;
+  const cachedFromStore = idOrSlug ? getDataStore().getCachedPost(idOrSlug) : null;
 
   const matchingServerPost =
     serverPost && (serverPost.id === idOrSlug || serverPost.slug === idOrSlug)
@@ -341,7 +337,7 @@ function ContentView({
 
       const cached = getDataStore().getCachedPost(idOrSlug);
       if (cached) {
-        getDataStore().seedPost(cached);
+        void getDataStore().loadPostById(idOrSlug);
         setLoading(false);
         setNotFound(false);
         return;

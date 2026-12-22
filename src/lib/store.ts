@@ -108,6 +108,7 @@ const STORAGE_CACHE_KEY = 'contunty_cache_v1';
 const POST_CACHE_PREFIX = 'contunty_post_v1:';
 const POST_CACHE_INDEX_KEY = 'contunty_post_index_v1';
 const MAX_CACHED_POSTS = 30;
+const POST_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface PersistedCache {
   settings?: AppSettings;
@@ -118,6 +119,15 @@ interface PersistedCache {
 interface PostCacheIndex {
   bySlug: Record<string, string>;
   order: string[];
+}
+
+interface CachedPostEntry {
+  post: Post;
+  cachedAt: number;
+}
+
+function isCacheFresh(cachedAt: number | undefined): boolean {
+  return typeof cachedAt === 'number' && Date.now() - cachedAt < POST_CACHE_TTL_MS;
 }
 
 function normalizeEditorViewMode(raw: unknown): EditorDefaultView | null {
@@ -176,7 +186,10 @@ function writePostCacheIndex(index: PostCacheIndex): void {
   }
 }
 
-function readCachedPostFromStorage(idOrSlug: string, posts: PostSummary[]): Post | null {
+function readCachedPostFromStorage(
+  idOrSlug: string,
+  posts: PostSummary[],
+): CachedPostEntry | null {
   if (typeof window === 'undefined' || !idOrSlug) return null;
   try {
     const index = readPostCacheIndex();
@@ -186,20 +199,28 @@ function readCachedPostFromStorage(idOrSlug: string, posts: PostSummary[]): Post
       idOrSlug;
     const raw = window.localStorage.getItem(`${POST_CACHE_PREFIX}${resolvedId}`);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Post;
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.id !== 'string') {
+    const parsed = JSON.parse(raw) as Partial<CachedPostEntry> | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.post ||
+      typeof parsed.post.id !== 'string' ||
+      !isCacheFresh(parsed.cachedAt)
+    ) {
+      removeCachedPostFromStorage(resolvedId);
       return null;
     }
-    return parsed;
+    return { post: parsed.post, cachedAt: parsed.cachedAt as number };
   } catch {
     return null;
   }
 }
 
-function writeCachedPostToStorage(post: Post): void {
+function writeCachedPostToStorage(post: Post, cachedAt = Date.now()): void {
   if (typeof window === 'undefined' || !post?.id) return;
   try {
-    window.localStorage.setItem(`${POST_CACHE_PREFIX}${post.id}`, JSON.stringify(post));
+    const entry: CachedPostEntry = { post, cachedAt };
+    window.localStorage.setItem(`${POST_CACHE_PREFIX}${post.id}`, JSON.stringify(entry));
     const index = readPostCacheIndex();
     for (const [slug, id] of Object.entries(index.bySlug)) {
       if (id === post.id && slug !== post.slug) {
@@ -278,6 +299,7 @@ function createDataStore(): DataStore {
   let postsInFlight: Promise<PostSummary[]> | null = null;
   let imagesInFlight: Promise<StorageImage[]> | null = null;
   const postByIdInFlight = new Map<string, Promise<Post | null>>();
+  const postCachedAt = new Map<string, number>();
 
   function emit(patch: Partial<DataStoreState>, persist = false) {
     state = { ...state, ...patch };
@@ -405,32 +427,36 @@ function createDataStore(): DataStore {
     return postsInFlight;
   }
 
-  function getCachedPost(idOrSlug: string): Post | null {
-    if (!idOrSlug) return null;
-    if (state.postsById[idOrSlug]) {
-      return state.postsById[idOrSlug];
+  function findFreshMemoryPost(idOrSlug: string): Post | null {
+    const direct = state.postsById[idOrSlug];
+    if (direct && isCacheFresh(postCachedAt.get(direct.id))) {
+      return direct;
     }
     const bySlug = Object.values(state.postsById).find((p) => p.slug === idOrSlug);
-    if (bySlug) {
+    if (bySlug && isCacheFresh(postCachedAt.get(bySlug.id))) {
       return bySlug;
     }
-    return readCachedPostFromStorage(idOrSlug, state.posts);
+    return null;
+  }
+
+  function getCachedPost(idOrSlug: string): Post | null {
+    if (!idOrSlug) return null;
+    const mem = findFreshMemoryPost(idOrSlug);
+    if (mem) return mem;
+    const fromStorage = readCachedPostFromStorage(idOrSlug, state.posts);
+    return fromStorage ? fromStorage.post : null;
   }
 
   async function loadPostById(idOrSlug: string, force = false): Promise<Post | null> {
     if (!idOrSlug) return null;
     if (!force) {
-      if (state.postsById[idOrSlug]) {
-        return state.postsById[idOrSlug];
-      }
-      const bySlug = Object.values(state.postsById).find((p) => p.slug === idOrSlug);
-      if (bySlug) {
-        return bySlug;
-      }
+      const mem = findFreshMemoryPost(idOrSlug);
+      if (mem) return mem;
       const fromStorage = readCachedPostFromStorage(idOrSlug, state.posts);
       if (fromStorage) {
-        emit({ postsById: { ...state.postsById, [fromStorage.id]: fromStorage } });
-        return fromStorage;
+        postCachedAt.set(fromStorage.post.id, fromStorage.cachedAt);
+        emit({ postsById: { ...state.postsById, [fromStorage.post.id]: fromStorage.post } });
+        return fromStorage.post;
       }
     }
 
@@ -442,7 +468,9 @@ function createDataStore(): DataStore {
     const promise = apiGetPostById(idOrSlug)
       .then((post) => {
         if (post) {
-          writeCachedPostToStorage(post);
+          const now = Date.now();
+          postCachedAt.set(post.id, now);
+          writeCachedPostToStorage(post, now);
           emit({
             postsById: { ...state.postsById, [post.id]: post },
           });
@@ -469,7 +497,9 @@ function createDataStore(): DataStore {
     const summary = toSummary(created);
     const nextPosts = [summary, ...state.posts.filter((p) => p.id !== created.id)];
 
-    writeCachedPostToStorage(created);
+    const now = Date.now();
+    postCachedAt.set(created.id, now);
+    writeCachedPostToStorage(created, now);
     emit(
       {
         posts: nextPosts,
@@ -489,7 +519,9 @@ function createDataStore(): DataStore {
       ? state.posts.map((p) => (p.id === id ? summary : p))
       : [summary, ...state.posts];
 
-    writeCachedPostToStorage(updated);
+    const now = Date.now();
+    postCachedAt.set(id, now);
+    writeCachedPostToStorage(updated, now);
     emit(
       {
         posts: nextPosts,
@@ -585,6 +617,7 @@ function createDataStore(): DataStore {
     await apiDeletePost(id);
     const nextById = { ...state.postsById };
     delete nextById[id];
+    postCachedAt.delete(id);
     removeCachedPostFromStorage(id);
 
     emit(
@@ -710,8 +743,10 @@ function createDataStore(): DataStore {
 
   function seedPost(post: Post) {
     if (!post?.id) return;
+    const now = Date.now();
+    postCachedAt.set(post.id, now);
+    writeCachedPostToStorage(post, now);
     const existing = state.postsById[post.id];
-    writeCachedPostToStorage(post);
     if (existing && existing.updated_at === post.updated_at && existing.content === post.content) {
       return;
     }
@@ -733,6 +768,7 @@ function createDataStore(): DataStore {
     postsInFlight = null;
     imagesInFlight = null;
     postByIdInFlight.clear();
+    postCachedAt.clear();
     clearPersistedCache();
     emit({ ...INITIAL_STATE, postsById: {} });
   }
