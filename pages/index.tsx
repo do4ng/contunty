@@ -3,272 +3,10 @@ import { Head, Link } from 'sendary/components';
 import { AppShell } from '../src/components/AppShell';
 import { MarkdownPreview } from '../src/components/MarkdownPreview';
 import { Select } from '../src/components/Select';
-import {
-  ACCESS_TOKEN_COOKIE,
-  RequireAuth,
-  useAuth,
-  type ServerAuthState,
-} from '../src/lib/auth';
+import { RequireAuth, useAuth } from '../src/lib/auth';
 import { normalizeDirectoryList } from '../src/lib/api';
-import { prehighlightMarkdownCodeBlocks } from '../src/lib/shiki';
 import { getDataStore, usePosts, useSettings } from '../src/lib/store';
 import { formatUpdatedAt } from '../src/lib/template';
-
-interface ServerSiteInfo {
-  site_title: string;
-  site_intro: string;
-}
-
-interface IndexServerProps {
-  siteInfo: ServerSiteInfo;
-  serverAuth: ServerAuthState;
-  serverChecked?: boolean;
-  highlightedIntroBlocks?: Record<string, string>;
-}
-
-interface IndexPageProps {
-  props?: IndexServerProps;
-}
-
-async function readServerEnv(): Promise<{ url: string; key: string }> {
-  const nodeProcess = (
-    globalThis as {
-      process?: {
-        env?: Record<string, string | undefined>;
-        cwd?: () => string;
-      };
-    }
-  ).process;
-  const env = nodeProcess?.env ?? {};
-
-  let url = env.VITE_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim() || '';
-  let key =
-    env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
-    env.VITE_SUPABASE_ANON_KEY?.trim() ||
-    env.SUPABASE_ANON_KEY?.trim() ||
-    '';
-
-  if ((!url || !key) && typeof nodeProcess?.cwd === 'function') {
-    try {
-      const fsModName = 'node:fs';
-      const pathModName = 'node:path';
-      const [{ readFileSync, existsSync }, { join }] = await Promise.all([
-        import(/* @vite-ignore */ fsModName) as Promise<{
-          readFileSync: (p: string, enc: string) => string;
-          existsSync: (p: string) => boolean;
-        }>,
-        import(/* @vite-ignore */ pathModName) as Promise<{
-          join: (...parts: string[]) => string;
-        }>,
-      ]);
-      for (const filename of ['.env.local', '.env']) {
-        const filePath = join(nodeProcess.cwd(), filename);
-        if (!existsSync(filePath)) continue;
-        const raw = readFileSync(filePath, 'utf-8');
-        for (const line of raw.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed.startsWith('#')) continue;
-          const eq = trimmed.indexOf('=');
-          if (eq <= 0) continue;
-          const k = trimmed.slice(0, eq).trim();
-          const v = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
-          if (!url && (k === 'VITE_SUPABASE_URL' || k === 'SUPABASE_URL')) url = v;
-          if (
-            !key &&
-            (k === 'VITE_SUPABASE_PUBLISHABLE_KEY' ||
-              k === 'VITE_SUPABASE_ANON_KEY' ||
-              k === 'SUPABASE_ANON_KEY')
-          ) {
-            key = v;
-          }
-        }
-      }
-    } catch {
-      // Non-fatal in serverless runtimes
-    }
-  }
-
-  return { url, key };
-}
-
-function readCookie(cookieHeader: string | null | undefined, name: string): string | null {
-  if (!cookieHeader) return null;
-  for (const part of cookieHeader.split(';')) {
-    const trimmed = part.trim();
-    const eq = trimmed.indexOf('=');
-    if (eq <= 0) continue;
-    if (trimmed.slice(0, eq).trim() === name) {
-      const raw = trimmed.slice(eq + 1).trim();
-      try {
-        return decodeURIComponent(raw);
-      } catch {
-        return raw;
-      }
-    }
-  }
-  return null;
-}
-
-function decodeJwtSub(token: string): string | null {
-  try {
-    const parts = token.split('.');
-    if (parts.length < 2) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
-    const payload = JSON.parse(atob(padded)) as { sub?: unknown };
-    return typeof payload.sub === 'string' && payload.sub.length > 0 ? payload.sub : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function getServerSideProps({
-  request,
-  headers: reqHeaders,
-}: {
-  request?: Request;
-  headers?: Headers;
-}): Promise<IndexServerProps> {
-  const fallback: IndexServerProps = {
-    siteInfo: { site_title: 'contunty', site_intro: '' },
-    serverAuth: { isAuthenticated: false, guestAccess: false },
-    serverChecked: false,
-  };
-
-  if (request?.url) {
-    try {
-      const reqPathname = new URL(request.url, 'http://localhost').pathname;
-      if (
-        reqPathname === '/_sendary/data' ||
-        reqPathname.endsWith('/_sendary/data') ||
-        reqPathname === '/.sendary/__page_data'
-      ) {
-        return fallback;
-      }
-    } catch {
-      // Continue with normal SSR
-    }
-  }
-
-  const { url, key } = await readServerEnv();
-  if (!url || !key) return fallback;
-
-  const baseUrl = url.replace(/\/+$/, '');
-  const siteInfoUrl = `${baseUrl}/rest/v1/rpc/get_public_site_info`;
-  const guestRpcUrl = `${baseUrl}/rest/v1/rpc/is_guest_cms_enabled`;
-  const anonHeaders = {
-    apikey: key,
-    authorization: `Bearer ${key}`,
-    accept: 'application/json',
-  };
-
-  try {
-    const cookieToken = readCookie(reqHeaders?.get('cookie'), ACCESS_TOKEN_COOKIE);
-    const authHeaders = cookieToken
-      ? {
-          apikey: key,
-          authorization: `Bearer ${cookieToken}`,
-          accept: 'application/json',
-        }
-      : null;
-
-    let isAuthenticated = false;
-    let guestAccess = false;
-    let infoRes: Response;
-
-    if (authHeaders) {
-      const jwtSub = cookieToken ? decodeJwtSub(cookieToken) : null;
-      const memberUrl = jwtSub
-        ? `${baseUrl}/rest/v1/members?select=user_id,status,role&user_id=eq.${encodeURIComponent(jwtSub)}&limit=1`
-        : null;
-
-      const [userRes, memberRes, siteInfoRes, guestRes] = await Promise.all([
-        fetch(`${baseUrl}/auth/v1/user`, { headers: authHeaders }),
-        memberUrl ? fetch(memberUrl, { headers: authHeaders }) : Promise.resolve(null),
-        fetch(siteInfoUrl, {
-          method: 'POST',
-          headers: { ...anonHeaders, 'content-type': 'application/json' },
-          body: '{}',
-        }),
-        fetch(guestRpcUrl, {
-          method: 'POST',
-          headers: { ...anonHeaders, 'content-type': 'application/json' },
-          body: '{}',
-        }),
-      ]);
-
-      let memberApproved = false;
-      if (userRes.ok && memberRes?.ok && jwtSub) {
-        const [userData, rows] = (await Promise.all([
-          userRes.json(),
-          memberRes.json(),
-        ])) as [
-          { id?: unknown; is_anonymous?: unknown } | null,
-          Array<{ user_id?: unknown; status?: unknown }>,
-        ];
-        const validUser =
-          typeof userData?.id === 'string' &&
-          userData.id === jwtSub &&
-          userData.is_anonymous !== true;
-        memberApproved =
-          validUser &&
-          Array.isArray(rows) &&
-          rows[0]?.user_id === userData.id &&
-          rows[0]?.status === 'approved';
-      }
-
-      isAuthenticated = memberApproved;
-      infoRes = siteInfoRes;
-      if (!isAuthenticated && guestRes.ok) {
-        guestAccess = (await guestRes.json()) === true;
-      }
-    } else {
-      const [siteInfoRes, guestRes] = await Promise.all([
-        fetch(siteInfoUrl, {
-          method: 'POST',
-          headers: { ...anonHeaders, 'content-type': 'application/json' },
-          body: '{}',
-        }),
-        fetch(guestRpcUrl, {
-          method: 'POST',
-          headers: { ...anonHeaders, 'content-type': 'application/json' },
-          body: '{}',
-        }),
-      ]);
-      infoRes = siteInfoRes;
-      if (guestRes.ok) {
-        guestAccess = (await guestRes.json()) === true;
-      }
-    }
-
-    let siteInfo: ServerSiteInfo = { site_title: 'contunty', site_intro: '' };
-    if (infoRes.ok) {
-      const info = (await infoRes.json()) as Record<string, unknown> | null;
-      if (info && typeof info === 'object') {
-        siteInfo = {
-          site_title:
-            typeof info.site_title === 'string' && info.site_title.trim()
-              ? info.site_title.trim()
-              : 'contunty',
-          site_intro: typeof info.site_intro === 'string' ? info.site_intro : '',
-        };
-      }
-    }
-
-    const highlightedIntroBlocks = siteInfo.site_intro
-      ? await prehighlightMarkdownCodeBlocks(siteInfo.site_intro)
-      : undefined;
-
-    return {
-      siteInfo,
-      serverAuth: { isAuthenticated, guestAccess },
-      serverChecked: true,
-      highlightedIntroBlocks,
-    };
-  } catch {
-    return fallback;
-  }
-}
 
 type FilterMode = 'all' | 'published' | 'draft';
 type SortMode = 'default' | 'updated' | 'newest' | 'oldest';
@@ -281,20 +19,94 @@ const SORT_OPTIONS: ReadonlyArray<{ value: SortMode; label: string; icon: string
   { value: 'oldest', label: 'Oldest', icon: 'ri-sort-asc' },
 ];
 
-function DashboardContent({
-  serverSiteInfo,
-  serverAuth,
-  highlightedIntroBlocks,
-}: {
-  serverSiteInfo?: ServerSiteInfo;
-  serverAuth?: ServerAuthState;
-  highlightedIntroBlocks?: Record<string, string>;
-}) {
-  const { isApproved, isAdmin, loading: authLoading } = useAuth();
-  const effectiveIsApproved = authLoading
-    ? Boolean(serverAuth?.isAuthenticated)
-    : isApproved;
-  const isGuest = !effectiveIsApproved;
+const SKELETON_POST_ROWS = [56, 42, 64, 38, 50] as const;
+const SKELETON_DIR_ROWS = [74, 52, 62, 46] as const;
+
+function PostListSkeleton() {
+  return (
+    <ul className="post-list" aria-busy="true" aria-label="Loading content">
+      {SKELETON_POST_ROWS.map((titleWidth, index) => (
+        <li key={index} className="post-row">
+          <div className="post-row-main">
+            <div className="ghost-block ghost-title" style={{ width: `${titleWidth}%` }} />
+            <div className="post-row-meta">
+              <span className="ghost-block ghost-meta" />
+            </div>
+          </div>
+          <div className="post-row-actions">
+            <span className="ghost-block ghost-action" />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="shell" aria-busy="true">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true" />
+            <span className="ghost-block ghost-brand" />
+          </div>
+          <div className="nav-group" aria-hidden="true">
+            <span className="ghost-block ghost-nav nav-link--desktop" />
+            <span className="ghost-block ghost-nav nav-link--desktop" />
+            <span className="ghost-block ghost-nav" />
+          </div>
+        </div>
+      </header>
+
+      <main className="page-container">
+        <div className="page-header">
+          <div>
+            <h1 className="page-title">Content</h1>
+            <p className="page-subtitle">
+              <span className="ghost-block ghost-subtitle" />
+            </p>
+          </div>
+          <div className="post-row-actions">
+            <span className="ghost-block ghost-btn" />
+          </div>
+        </div>
+
+        <div className="dashboard-layout">
+          <aside className="dir-sidebar" aria-hidden="true">
+            <div className="dir-header">
+              <span className="dir-heading">Directories</span>
+            </div>
+            <ul className="dir-list">
+              {SKELETON_DIR_ROWS.map((width, index) => (
+                <li key={index} className="dir-item dir-item--skeleton">
+                  <span className="ghost-block ghost-dir-label" style={{ width: `${width}%` }} />
+                  <span className="ghost-block ghost-count" />
+                </li>
+              ))}
+            </ul>
+          </aside>
+
+          <div style={{ minWidth: 0 }}>
+            <div className="filter-bar" aria-hidden="true">
+              <div className="tab-strip">
+                <span className="ghost-block ghost-tab" />
+                <span className="ghost-block ghost-tab" style={{ width: 64 }} />
+                <span className="ghost-block ghost-tab" style={{ width: 44 }} />
+              </div>
+              <span className="ghost-block ghost-select" />
+            </div>
+            <PostListSkeleton />
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function DashboardContent() {
+  const { isApproved, isAdmin } = useAuth();
+  const isGuest = !isApproved;
   const {
     posts,
     loaded,
@@ -311,17 +123,11 @@ function DashboardContent({
   } = usePosts();
   const {
     settings,
-    loaded: settingsLoaded,
     save: saveSettings,
-  } = useSettings(effectiveIsApproved);
+  } = useSettings(isApproved);
 
-  const siteTitle =
-    settings.site_title !== 'contunty'
-      ? settings.site_title
-      : (serverSiteInfo?.site_title ?? settings.site_title);
-  const siteIntro = settingsLoaded
-    ? settings.site_intro
-    : settings.site_intro || (serverSiteInfo?.site_intro ?? '');
+  const siteTitle = settings.site_title;
+  const siteIntro = settings.site_intro;
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingIntro, setEditingIntro] = useState(false);
@@ -628,10 +434,7 @@ function DashboardContent({
           </h1>
           <p className="page-subtitle">
             {showInitialLoading ? (
-              <span className="loading-inline">
-                <span className="spinner spinner--sm" aria-hidden="true" />
-                <span>Loading content…</span>
-              </span>
+              <span className="ghost-block ghost-subtitle" aria-label="Loading content" />
             ) : isGuest ? (
               <>
                 {counts.published} published · Read-only guest view
@@ -732,7 +535,7 @@ function DashboardContent({
           ) : siteIntro ? (
             <div className="site-intro-view">
               <div className="site-intro-content">
-                <MarkdownPreview content={siteIntro} highlightedBlocks={highlightedIntroBlocks} />
+                <MarkdownPreview content={siteIntro} />
               </div>
               {isAdmin && (
                 <button
@@ -796,7 +599,11 @@ function DashboardContent({
                 <i className="ri-stack-line icon icon--sm" aria-hidden="true" />
                 <span className="dir-item-name">All content</span>
               </button>
-              <span className="dir-count">{dirCounts.all}</span>
+              {showInitialLoading ? (
+                <span className="ghost-block ghost-count" aria-hidden="true" />
+              ) : (
+                <span className="dir-count">{dirCounts.all}</span>
+              )}
             </li>
 
             <li
@@ -815,8 +622,21 @@ function DashboardContent({
                 <i className="ri-inbox-line icon icon--sm" aria-hidden="true" />
                 <span className="dir-item-name">Root</span>
               </button>
-              <span className="dir-count">{dirCounts.root}</span>
+              {showInitialLoading ? (
+                <span className="ghost-block ghost-count" aria-hidden="true" />
+              ) : (
+                <span className="dir-count">{dirCounts.root}</span>
+              )}
             </li>
+
+            {showInitialLoading &&
+              directories.length === 0 &&
+              [62, 46].map((width, index) => (
+                <li key={`sk-dir-${index}`} className="dir-item dir-item--skeleton" aria-hidden="true">
+                  <span className="ghost-block ghost-dir-label" style={{ width: `${width}%` }} />
+                  <span className="ghost-block ghost-count" />
+                </li>
+              ))}
 
             {directories.map((dir) => {
               const isActive = selectedDir === dir;
@@ -958,7 +778,7 @@ function DashboardContent({
                   className={`tab-btn${filter === 'all' ? ' tab-btn--active' : ''}`}
                   onClick={() => setFilter('all')}
                 >
-                  All ({counts.all})
+                  {showInitialLoading ? 'All' : `All (${counts.all})`}
                 </button>
                 <button
                   type="button"
@@ -967,7 +787,7 @@ function DashboardContent({
                   className={`tab-btn${filter === 'published' ? ' tab-btn--active' : ''}`}
                   onClick={() => setFilter('published')}
                 >
-                  Published ({counts.published})
+                  {showInitialLoading ? 'Published' : `Published (${counts.published})`}
                 </button>
                 <button
                   type="button"
@@ -976,7 +796,7 @@ function DashboardContent({
                   className={`tab-btn${filter === 'draft' ? ' tab-btn--active' : ''}`}
                   onClick={() => setFilter('draft')}
                 >
-                  Draft ({counts.draft})
+                  {showInitialLoading ? 'Draft' : `Draft (${counts.draft})`}
                 </button>
               </div>
             ) : (
@@ -1003,25 +823,7 @@ function DashboardContent({
           )}
 
           {showInitialLoading ? (
-            <ul className="post-list" aria-busy="true" aria-label="Loading content">
-              {[62, 44, 54, 38].map((titleWidth, index) => (
-                <li key={index} className="post-row">
-                  <div className="post-row-main">
-                    <div
-                      className="ghost-block ghost-title"
-                      style={{ width: `${titleWidth}%` }}
-                    />
-                    <div className="post-row-meta">
-                      <span className="ghost-block ghost-meta" />
-                    </div>
-                  </div>
-                  <div className="post-row-actions">
-                    <span className="ghost-block ghost-action" />
-                    <span className="ghost-block ghost-action" />
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <PostListSkeleton />
           ) : visiblePosts.length === 0 ? (
             <div className="empty-state">
               <p>
@@ -1220,30 +1022,14 @@ function DashboardContent({
   );
 }
 
-export default function IndexPage({ props }: IndexPageProps) {
-  const serverSiteInfo = props?.siteInfo;
-  const serverAuth = props?.serverAuth;
-  const serverChecked = props?.serverChecked ?? false;
-  const highlightedIntroBlocks = props?.highlightedIntroBlocks;
-  const ssrTitle = `${serverSiteInfo?.site_title ?? 'contunty'} - contunty`;
-  const ssrDesc = (serverSiteInfo?.site_intro ?? '')
-    .replace(/[#*_`>\[\]()-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160);
-
+export default function IndexPage() {
   return (
     <>
       <Head>
-        <title>{ssrTitle}</title>
-        {ssrDesc ? <meta name="description" content={ssrDesc} /> : <></>}
+        <title>contunty</title>
       </Head>
-      <RequireAuth allowGuest initialAuth={serverChecked ? serverAuth : undefined}>
-        <DashboardContent
-          serverSiteInfo={serverSiteInfo}
-          serverAuth={serverAuth}
-          highlightedIntroBlocks={highlightedIntroBlocks}
-        />
+      <RequireAuth allowGuest fallback={<DashboardSkeleton />}>
+        <DashboardContent />
       </RequireAuth>
     </>
   );

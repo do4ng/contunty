@@ -175,6 +175,15 @@
   color: var(--ink);
 }
 
+.dir-item--skeleton {
+  pointer-events: none;
+  min-height: 31px;
+}
+
+.dir-item--skeleton:hover {
+  background: transparent;
+}
+
 .dir-item-btn {
   display: inline-flex;
   align-items: center;
@@ -351,6 +360,10 @@
     padding: 6px 10px;
     border-color: var(--border);
     background: var(--bg-subtle);
+  }
+
+  .dir-item--skeleton {
+    min-width: 84px;
   }
 
   .dir-item--active {

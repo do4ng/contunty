@@ -199,11 +199,10 @@ function createAuthStore(): AuthStore {
 
     void (async () => {
       try {
-        // Run session check and guest-access check in parallel to avoid a sequential waterfall
-        const [sessionRes, guestAllowed] = await Promise.all([
-          supabase.auth.getSession(),
-          checkGuestAccess(),
-        ]);
+        // Start guest-access check in background, but don't block signed-in users on it:
+        // getSession() resolves locally from storage in ~1ms.
+        const guestPromise = checkGuestAccess();
+        const sessionRes = await supabase.auth.getSession();
 
         const existingSession = sessionRes.data.session;
         syncAccessTokenCookie(
@@ -212,24 +211,38 @@ function createAuthStore(): AuthStore {
         );
 
         if (existingSession) {
+          // Kick off posts & settings alongside member check (Supabase RLS enforces access)
+          void getDataStore()
+            .loadPosts(cachedGuestAccess)
+            .catch(() => {});
+          void getDataStore()
+            .loadSettings(cachedGuestAccess)
+            .catch(() => {});
+
           const member = await fetchMemberSafe(existingSession.user.id);
           const approved = member?.status === 'approved';
 
           if (approved) {
+            emit({
+              session: existingSession,
+              user: existingSession.user,
+              member,
+              memberLoading: false,
+              guestAccess: false,
+              loading: false,
+            });
+            return;
+          }
+
+          const guestAllowed = await guestPromise;
+          if (guestAllowed) {
             void getDataStore()
-              .loadPosts(cachedGuestAccess)
-              .catch(() => {});
-            void getDataStore()
-              .loadSettings(cachedGuestAccess)
-              .catch(() => {});
-          } else if (guestAllowed) {
-            void getDataStore()
-              .loadPosts()
+              .loadPosts(true)
               .catch(() => {});
             void getDataStore()
               .loadPublicSiteInfo()
               .catch(() => {});
-          } else if (cachedGuestAccess) {
+          } else {
             clearDataStore();
           }
 
@@ -238,12 +251,13 @@ function createAuthStore(): AuthStore {
             user: existingSession.user,
             member,
             memberLoading: false,
-            guestAccess: approved ? false : guestAllowed,
+            guestAccess: guestAllowed,
             loading: false,
           });
           return;
         }
 
+        const guestAllowed = await guestPromise;
         if (guestAllowed) {
           void getDataStore()
             .loadPosts()
@@ -487,10 +501,12 @@ export function useAuth() {
 export function RequireAuth({
   allowGuest = false,
   initialAuth,
+  fallback,
   children,
 }: {
   allowGuest?: boolean;
   initialAuth?: ServerAuthState;
+  fallback?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { isApproved, guestAccess, loading, configured } = useAuth();
@@ -511,6 +527,9 @@ export function RequireAuth({
   // If guest access is already cached as allowed (or session exists), render immediately
   // without blocking on background revalidation.
   if (!allowed && loading) {
+    if (fallback) {
+      return <>{fallback}</>;
+    }
     return (
       <div className="shell" aria-busy="true">
         <header className="topbar">
