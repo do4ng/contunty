@@ -3,9 +3,6 @@ import react from '@vitejs/plugin-react';
 import { sendary } from 'sendary';
 
 export default defineConfig({
-  ssr: {
-    noExternal: ['sendary'],
-  },
   plugins: [
     react(),
     sendary({

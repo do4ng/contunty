@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Head, Link } from 'sendary/components';
-import { useRouter } from 'sendary/router';
+import { useRouter } from '$sendary-router';
 import { useAuth } from '../src/lib/auth';
 
 type AuthMode = 'signin' | 'signup';

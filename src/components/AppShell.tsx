@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'sendary/components';
-import { usePathname, useRouter } from 'sendary/router';
+import { usePathname, useRouter } from '$sendary-router';
 import { useAuth } from '../lib/auth';
 import {
   applyThemePreference,

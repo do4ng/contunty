@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Head, Link } from 'sendary/components';
-import { useParams, useRouter } from 'sendary/router';
+import { useParams, useRouter } from '$sendary-router';
 import { AppShell } from '../../src/components/AppShell';
 import { ContentActions } from '../../src/components/ContentActions';
 import { MarkdownPreview } from '../../src/components/MarkdownPreview';
