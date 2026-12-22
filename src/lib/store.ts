@@ -22,6 +22,7 @@ import {
 import { applyThemePreference } from './theme';
 import type {
   AppSettings,
+  EditorDefaultView,
   Post,
   PostInput,
   PostSummary,
@@ -32,6 +33,7 @@ interface DataStoreState {
   settings: AppSettings;
   settingsLoaded: boolean;
   settingsLoading: boolean;
+  editorViewMode: EditorDefaultView | null;
   posts: PostSummary[];
   postsLoaded: boolean;
   postsLoading: boolean;
@@ -49,6 +51,7 @@ interface DataStore {
   loadSettings: (force?: boolean) => Promise<AppSettings>;
   loadPublicSiteInfo: () => Promise<{ site_title: string; site_intro: string }>;
   updateSettings: (next: AppSettings) => Promise<AppSettings>;
+  setEditorViewMode: (mode: EditorDefaultView) => void;
   loadPosts: (force?: boolean) => Promise<PostSummary[]>;
   loadPostById: (id: string, force?: boolean) => Promise<Post | null>;
   seedPost: (post: Post) => void;
@@ -74,6 +77,7 @@ const INITIAL_STATE: DataStoreState = {
   settings: DEFAULT_SETTINGS,
   settingsLoaded: false,
   settingsLoading: false,
+  editorViewMode: null,
   posts: [],
   postsLoaded: false,
   postsLoading: false,
@@ -103,8 +107,13 @@ const STORAGE_CACHE_KEY = 'contunty_cache_v1';
 
 interface PersistedCache {
   settings?: AppSettings;
+  editorViewMode?: EditorDefaultView;
   posts?: PostSummary[];
   postsById?: Record<string, Post>;
+}
+
+function normalizeEditorViewMode(raw: unknown): EditorDefaultView | null {
+  return raw === 'write' || raw === 'split' || raw === 'preview' ? raw : null;
 }
 
 function readPersistedCache(): PersistedCache | null {
@@ -126,6 +135,7 @@ function writePersistedCache(state: DataStoreState): void {
     const entries = Object.entries(state.postsById).slice(-30);
     const payload: PersistedCache = {
       settings: state.settings,
+      ...(state.editorViewMode ? { editorViewMode: state.editorViewMode } : {}),
       posts: state.posts,
       postsById: Object.fromEntries(entries),
     };
@@ -151,6 +161,7 @@ function createDataStore(): DataStore {
     settings: persisted?.settings
       ? { ...DEFAULT_SETTINGS, ...persisted.settings }
       : DEFAULT_SETTINGS,
+    editorViewMode: normalizeEditorViewMode(persisted?.editorViewMode),
     posts: Array.isArray(persisted?.posts) ? persisted.posts : [],
     postsById: persisted?.postsById ? { ...persisted.postsById } : {},
   };
@@ -580,6 +591,12 @@ function createDataStore(): DataStore {
     );
   }
 
+  function setEditorViewMode(mode: EditorDefaultView) {
+    const normalized = normalizeEditorViewMode(mode);
+    if (!normalized || state.editorViewMode === normalized) return;
+    emit({ editorViewMode: normalized }, true);
+  }
+
   function clear() {
     settingsInFlight = null;
     publicInfoLoaded = false;
@@ -600,6 +617,7 @@ function createDataStore(): DataStore {
     loadSettings,
     loadPublicSiteInfo,
     updateSettings,
+    setEditorViewMode,
     loadPosts,
     loadPostById,
     seedPost,
@@ -629,6 +647,7 @@ export function getDataStore(): DataStore {
         site_intro: '',
       }),
       updateSettings: async (next) => next,
+      setEditorViewMode: () => {},
       loadPosts: async () => [],
       loadPostById: async () => null,
       seedPost: () => {},

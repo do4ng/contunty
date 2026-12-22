@@ -1,16 +1,34 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'sendary/components';
 import { ContentActions } from './ContentActions';
 import { MarkdownPreview } from './MarkdownPreview';
 import { Select } from './Select';
 import { DEFAULT_SETTINGS } from '../lib/api';
-import { getDataStore } from '../lib/store';
+import { getDataStore, useDataStore } from '../lib/store';
 import { formatMarkdownWithCursor } from '../lib/formatMarkdown';
 import { renderHighlightedMarkdown } from '../lib/markdownHighlight';
 import { generateSlug } from '../lib/template';
 import type { AppSettings, PostInput, PostMetadata } from '../types/database';
 
 type EditorMode = 'write' | 'split' | 'preview';
+
+function subscribeWideViewport(listener: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const mq = window.matchMedia('(min-width: 960px)');
+  mq.addEventListener?.('change', listener);
+  return () => mq.removeEventListener?.('change', listener);
+}
+
+function getWideViewportSnapshot(): boolean {
+  if (typeof window === 'undefined') return true;
+  return window.innerWidth >= 960;
+}
+
+function getWideViewportServerSnapshot(): boolean {
+  return true;
+}
 
 interface MetadataRow {
   id: number;
@@ -143,7 +161,18 @@ export function PostEditor({
     ),
   );
   const [isPublished, setIsPublished] = useState(initialPublished);
-  const [viewMode, setViewMode] = useState<EditorMode>('write');
+  const { editorViewMode } = useDataStore();
+  const isWideViewport = useSyncExternalStore(
+    subscribeWideViewport,
+    getWideViewportSnapshot,
+    getWideViewportServerSnapshot,
+  );
+  const preferredViewMode: EditorMode = editorViewMode ?? settings.editor_default_view;
+  const viewMode: EditorMode =
+    !isWideViewport && preferredViewMode === 'split' ? 'write' : preferredViewMode;
+  const setViewMode = (next: EditorMode) => {
+    getDataStore().setEditorViewMode(next);
+  };
   const [localError, setLocalError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -155,7 +184,6 @@ export function PostEditor({
   const userEditedTitleRef = useRef(false);
   const userEditedContentRef = useRef(false);
   const userEditedMetaRef = useRef(false);
-  const userChangedViewRef = useRef(false);
   const latestContentRef = useRef(content);
   latestContentRef.current = content;
 
@@ -267,17 +295,6 @@ export function PostEditor({
   ]);
 
   // Apply configured default editor view on desktop screens
-  useEffect(() => {
-    if (userChangedViewRef.current || typeof window === 'undefined') return;
-    if (window.innerWidth >= 960) {
-      setViewMode(settings.editor_default_view);
-    } else if (settings.editor_default_view === 'preview') {
-      setViewMode('preview');
-    } else {
-      setViewMode('write');
-    }
-  }, [settings.editor_default_view]);
-
   const computedSlugPlaceholder = useMemo(() => {
     return title.trim() ? generateSlug(title) : 'auto-generated-from-title';
   }, [title]);
@@ -811,10 +828,7 @@ export function PostEditor({
               role="tab"
               aria-selected={viewMode === 'write'}
               className={`tab-btn${viewMode === 'write' ? ' tab-btn--active' : ''}`}
-              onClick={() => {
-                userChangedViewRef.current = true;
-                setViewMode('write');
-              }}
+              onClick={() => setViewMode('write')}
             >
               <i className="ri-edit-2-line icon icon--sm" aria-hidden="true" />
               <span>Write</span>
@@ -824,10 +838,7 @@ export function PostEditor({
               role="tab"
               aria-selected={viewMode === 'split'}
               className={`tab-btn editor-split-tab${viewMode === 'split' ? ' tab-btn--active' : ''}`}
-              onClick={() => {
-                userChangedViewRef.current = true;
-                setViewMode('split');
-              }}
+              onClick={() => setViewMode('split')}
             >
               <i className="ri-layout-column-line icon icon--sm" aria-hidden="true" />
               <span>Split</span>
@@ -837,10 +848,7 @@ export function PostEditor({
               role="tab"
               aria-selected={viewMode === 'preview'}
               className={`tab-btn${viewMode === 'preview' ? ' tab-btn--active' : ''}`}
-              onClick={() => {
-                userChangedViewRef.current = true;
-                setViewMode('preview');
-              }}
+              onClick={() => setViewMode('preview')}
             >
               <i className="ri-eye-line icon icon--sm" aria-hidden="true" />
               <span>Preview</span>
