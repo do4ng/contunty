@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Head } from 'sendary/components';
-import { useRouter, useSearchQuery } from '$sendary-router';
+import { useRouter, useSearchQuery } from 'sendary/router';
 import { PostEditor } from '../src/components/PostEditor';
 import { RequireAuth } from '../src/lib/auth';
 import { normalizeDirectoryName } from '../src/lib/api';

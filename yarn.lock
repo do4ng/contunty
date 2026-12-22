@@ -1933,10 +1933,10 @@ semver@^6.3.1:
   resolved "https://registry.yarnpkg.com/semver/-/semver-6.3.2.tgz#f50413fbe5a686c6379385b2e8789b61c124a3c7"
   integrity sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==
 
-sendary@^2.0.0-beta.2:
-  version "2.0.0-beta.2"
-  resolved "https://registry.yarnpkg.com/sendary/-/sendary-2.0.0-beta.2.tgz#9ad42f1815eb0999e4c60c347ba0a17e46c6793f"
-  integrity sha512-vhxF+woo8DvkVwzCwFHej0Dqqb4ZO0H0oCEpk+5CCRTv790WIDjHtONzi89sDkP3vBqxEj/nG5rCCGe26A7CvQ==
+sendary@^2.0.0-beta.3:
+  version "2.0.0-beta.3"
+  resolved "https://registry.yarnpkg.com/sendary/-/sendary-2.0.0-beta.3.tgz#2777d767347f83412c6b55b1f0e067eba3638b48"
+  integrity sha512-2vDMGUmBPpf6i7jpq0IS8cInkQsZcTHA89reGvU+wpvDR0IxJ5KUzqIFmTYx05ZXRNk3VH6cQAzoCnPfxiYt9A==
   dependencies:
     esbuild "^0.25.8"
     oxc-parser "^0.79.1"

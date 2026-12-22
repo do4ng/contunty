@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Head, Link } from 'sendary/components';
-import { useParams, useRouter } from '$sendary-router';
+import { useParams, useRouter } from 'sendary/router';
 import { AppShell } from '../../src/components/AppShell';
 import { ContentActions } from '../../src/components/ContentActions';
 import { MarkdownPreview } from '../../src/components/MarkdownPreview';
@@ -32,64 +32,16 @@ interface ContentPageProps {
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function readServerEnv(): Promise<{ url: string; key: string }> {
-  const nodeProcess = (
-    globalThis as {
-      process?: {
-        env?: Record<string, string | undefined>;
-        cwd?: () => string;
-      };
-    }
-  ).process;
-  const env = nodeProcess?.env ?? {};
+function readServerEnv(): { url: string; key: string } {
+  const env =
+    (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 
-  let url = env.VITE_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim() || '';
-  let key =
+  const url = env.VITE_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim() || '';
+  const key =
     env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
     env.VITE_SUPABASE_ANON_KEY?.trim() ||
     env.SUPABASE_ANON_KEY?.trim() ||
     '';
-
-  // In local `vite dev`, `.env.local` may not be populated into `process.env`
-  if ((!url || !key) && typeof nodeProcess?.cwd === 'function') {
-    try {
-      const fsModName = 'node:fs';
-      const pathModName = 'node:path';
-      const [{ readFileSync, existsSync }, { join }] = await Promise.all([
-        import(/* @vite-ignore */ fsModName) as Promise<{
-          readFileSync: (p: string, enc: string) => string;
-          existsSync: (p: string) => boolean;
-        }>,
-        import(/* @vite-ignore */ pathModName) as Promise<{
-          join: (...parts: string[]) => string;
-        }>,
-      ]);
-      for (const filename of ['.env.local', '.env']) {
-        const filePath = join(nodeProcess.cwd(), filename);
-        if (!existsSync(filePath)) continue;
-        const raw = readFileSync(filePath, 'utf-8');
-        for (const line of raw.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed || trimmed.startsWith('#')) continue;
-          const eq = trimmed.indexOf('=');
-          if (eq <= 0) continue;
-          const k = trimmed.slice(0, eq).trim();
-          const v = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
-          if (!url && (k === 'VITE_SUPABASE_URL' || k === 'SUPABASE_URL')) url = v;
-          if (
-            !key &&
-            (k === 'VITE_SUPABASE_PUBLISHABLE_KEY' ||
-              k === 'VITE_SUPABASE_ANON_KEY' ||
-              k === 'SUPABASE_ANON_KEY')
-          ) {
-            key = v;
-          }
-        }
-      }
-    } catch {
-      // Non-fatal in edge/serverless runtimes where process.env is already set
-    }
-  }
 
   return { url, key };
 }
@@ -139,13 +91,13 @@ function decodeJwtSub(token: string): string | null {
 }
 
 export async function getServerSideProps({
-  request,
   params,
   headers: reqHeaders,
+  isDataRequest,
 }: {
-  request?: Request;
   params: Record<string, string>;
   headers?: Headers;
+  isDataRequest?: boolean;
 }): Promise<ContentServerProps> {
   const idOrSlug = params?.id ?? '';
   const fallback: ContentServerProps = {
@@ -157,24 +109,11 @@ export async function getServerSideProps({
 
   // On client-side SPA navigations (/_sendary/data), return immediately without hitting
   // Supabase from the server: the browser already has auth state and the local post cache.
-  if (request?.url) {
-    try {
-      const reqPathname = new URL(request.url, 'http://localhost').pathname;
-      if (
-        reqPathname === '/_sendary/data' ||
-        reqPathname.endsWith('/_sendary/data') ||
-        reqPathname === '/.sendary/__page_data'
-      ) {
-        return fallback;
-      }
-    } catch {
-      // Ignore malformed URL and continue with normal SSR
-    }
-  }
+  if (isDataRequest) return fallback;
 
   if (!idOrSlug) return fallback;
 
-  const { url, key } = await readServerEnv();
+  const { url, key } = readServerEnv();
   if (!url || !key) return fallback;
 
   const baseUrl = url.replace(/\/+$/, '');

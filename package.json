@@ -16,7 +16,7 @@
     "react-dom": "^19.1.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "sendary": "^2.0.0-beta.2",
+    "sendary": "^2.0.0-beta.3",
     "shiki": "^4.7.0"
   },
   "devDependencies": {

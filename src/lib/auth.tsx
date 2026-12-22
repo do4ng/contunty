@@ -1,6 +1,6 @@
 import React, { useEffect, useSyncExternalStore } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
-import { useRouter } from '$sendary-router';
+import { useRouter } from 'sendary/router';
 import { getMyMember } from './api';
 import { getSupabaseClient, isSupabaseConfigured } from './supabase';
 import { clearDataStore, getDataStore } from './store';
