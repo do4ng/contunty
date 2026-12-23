@@ -469,6 +469,40 @@
   flex: 1;
 }
 
+.site-intro-content--collapsed {
+  max-height: 160px;
+  overflow: hidden;
+}
+
+.site-intro-content--clamped {
+  position: relative;
+}
+
+.site-intro-content--clamped::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+  pointer-events: none;
+}
+
+.site-intro-toggle-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.site-intro-toggle-btn {
+  color: var(--ink-muted);
+}
+
+.site-intro-toggle-btn:hover {
+  color: var(--ink);
+}
+
 .site-intro-edit-btn {
   flex-shrink: 0;
   color: var(--ink-muted);

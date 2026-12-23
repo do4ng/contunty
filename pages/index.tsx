@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Head, Link } from 'sendary/components';
 import { AppShell } from '../src/components/AppShell';
 import { MarkdownPreview } from '../src/components/MarkdownPreview';
@@ -21,6 +21,7 @@ const SORT_OPTIONS: ReadonlyArray<{ value: SortMode; label: string; icon: string
 
 const SKELETON_POST_ROWS = [56, 42, 64, 38, 50] as const;
 const SKELETON_DIR_ROWS = [74, 52, 62, 46] as const;
+const INTRO_MAX_HEIGHT = 160;
 
 function PostListSkeleton() {
   return (
@@ -133,6 +134,9 @@ function DashboardContent() {
   const [editingIntro, setEditingIntro] = useState(false);
   const [introDraft, setIntroDraft] = useState('');
   const [savingIntro, setSavingIntro] = useState(false);
+  const [introExpanded, setIntroExpanded] = useState(false);
+  const [introOverflowing, setIntroOverflowing] = useState(false);
+  const introInnerRef = useRef<HTMLDivElement | null>(null);
   const [filter, setFilter] = useState<FilterMode>('all');
   const [sortMode, setSortMode] = useState<SortMode>('default');
   const [selectedDir, setSelectedDir] = useState<DirSelection>('__all__');
@@ -224,6 +228,31 @@ function DashboardContent() {
   }, [postsInSelectedDir, filter, sortMode]);
 
   const canReorder = !isGuest && sortMode === 'default';
+
+  useEffect(() => {
+    if (editingIntro || !siteIntro) {
+      setIntroOverflowing(false);
+      return;
+    }
+
+    const el = introInnerRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const overflowing = el.scrollHeight > INTRO_MAX_HEIGHT + 4;
+      setIntroOverflowing(overflowing);
+      if (!overflowing) {
+        setIntroExpanded(false);
+      }
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [siteIntro, editingIntro]);
 
   async function handleSaveIntro(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault();
@@ -533,25 +562,51 @@ function DashboardContent() {
               </div>
             </form>
           ) : siteIntro ? (
-            <div className="site-intro-view">
-              <div className="site-intro-content">
-                <MarkdownPreview content={siteIntro} />
-              </div>
-              {isAdmin && (
-                <button
-                  type="button"
-                  className="btn btn--ghost btn--sm site-intro-edit-btn"
-                  onClick={() => {
-                    setIntroDraft(siteIntro);
-                    setEditingIntro(true);
-                  }}
-                  title="Edit description"
-                  aria-label="Edit description"
+            <>
+              <div className="site-intro-view">
+                <div
+                  className={`site-intro-content${
+                    !introExpanded ? ' site-intro-content--collapsed' : ''
+                  }${!introExpanded && introOverflowing ? ' site-intro-content--clamped' : ''}`}
                 >
-                  <i className="ri-pencil-line icon icon--sm" aria-hidden="true" />
-                </button>
+                  <div ref={introInnerRef}>
+                    <MarkdownPreview content={siteIntro} />
+                  </div>
+                </div>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm site-intro-edit-btn"
+                    onClick={() => {
+                      setIntroDraft(siteIntro);
+                      setEditingIntro(true);
+                    }}
+                    title="Edit description"
+                    aria-label="Edit description"
+                  >
+                    <i className="ri-pencil-line icon icon--sm" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              {introOverflowing && (
+                <div className="site-intro-toggle-wrap">
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm site-intro-toggle-btn"
+                    aria-expanded={introExpanded}
+                    onClick={() => setIntroExpanded((prev) => !prev)}
+                  >
+                    <span>{introExpanded ? 'Show less' : 'See more'}</span>
+                    <i
+                      className={`${
+                        introExpanded ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'
+                      } icon icon--sm`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
               )}
-            </div>
+            </>
           ) : (
             <button
               type="button"
