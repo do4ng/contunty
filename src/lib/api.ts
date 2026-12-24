@@ -31,6 +31,7 @@ export const IMAGE_STORAGE_BUCKET = 'images';
 export const RESERVED_PROJECT_SLUGS = new Set([
   'login',
   'guide',
+  'members',
   'settings',
   'write',
   'images',

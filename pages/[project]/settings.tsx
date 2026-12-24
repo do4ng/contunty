@@ -6,17 +6,13 @@ import { Select } from '../../src/components/Select';
 import { RequireAuth, useAuth } from '../../src/lib/auth';
 import {
   DEFAULT_SETTINGS,
-  deleteMember,
-  listMembers,
   normalizeProjectSlug,
-  updateMember,
   validateProjectSlug,
 } from '../../src/lib/api';
 import { getDataStore, useProjectBySlug, useSettings } from '../../src/lib/store';
 import {
   DEFAULT_TITLE_TEMPLATE,
   TEMPLATE_VARIABLES,
-  formatUpdatedAt,
   generateRandomToken,
   renderTitleTemplate,
 } from '../../src/lib/template';
@@ -24,9 +20,6 @@ import type {
   AppSettings,
   DefaultPublishStatus,
   EditorDefaultView,
-  Member,
-  MemberRole,
-  MemberStatus,
   MetadataFieldSchema,
   MetadataFieldType,
   PrettierProseWrap,
@@ -45,8 +38,7 @@ type SettingsTab =
   | 'prettier'
   | 'privacy'
   | 'blog'
-  | 'project'
-  | 'members';
+  | 'project';
 
 const FONT_SIZES = [13, 14, 15, 16] as const;
 const PRINT_WIDTHS = [80, 100, 120] as const;
@@ -78,12 +70,11 @@ const SETTINGS_TABS: ReadonlyArray<{
   { id: 'privacy', label: 'Privacy', icon: 'ri-shield-user-line' },
   { id: 'blog', label: 'Blog', icon: 'ri-global-line' },
   { id: 'project', label: 'Project', icon: 'ri-folder-settings-line', adminOnly: true },
-  { id: 'members', label: 'Members', icon: 'ri-team-line', adminOnly: true },
 ];
 
 function SettingsContent({ projectSlug }: { projectSlug: string }) {
   const router = useRouter();
-  const { user, isApproved, isAdmin } = useAuth();
+  const { isApproved, isAdmin } = useAuth();
   const {
     project,
     loading: projectLoading,
@@ -108,78 +99,8 @@ function SettingsContent({ projectSlug }: { projectSlug: string }) {
   const [projectError, setProjectError] = useState<string | null>(null);
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
-  const [members, setMembers] = useState<Member[]>([]);
-  const [membersLoading, setMembersLoading] = useState(false);
-  const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
-  const [membersError, setMembersError] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const dirtyRef = useRef(false);
-
-  async function loadMembersList() {
-    if (!isAdmin) return;
-    setMembersLoading(true);
-    setMembersError(null);
-    try {
-      const rows = await listMembers();
-      setMembers(rows);
-    } catch (err) {
-      setMembersError(err instanceof Error ? err.message : 'Failed to load members.');
-    } finally {
-      setMembersLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (isAdmin) {
-      void loadMembersList();
-    }
-  }, [isAdmin]);
-
-  const pendingMembers = useMemo(
-    () => members.filter((m) => m.status === 'pending'),
-    [members],
-  );
-  const approvedMembers = useMemo(
-    () => members.filter((m) => m.status === 'approved'),
-    [members],
-  );
-  const rejectedMembers = useMemo(
-    () => members.filter((m) => m.status === 'rejected'),
-    [members],
-  );
-  const approvedAdminCount = useMemo(
-    () => approvedMembers.filter((m) => m.role === 'admin').length,
-    [approvedMembers],
-  );
-
-  async function handleUpdateMember(
-    userId: string,
-    patch: { status?: MemberStatus; role?: MemberRole },
-  ) {
-    setMemberBusyId(userId);
-    setMembersError(null);
-    try {
-      const updated = await updateMember(userId, patch);
-      setMembers((prev) => prev.map((m) => (m.user_id === userId ? updated : m)));
-    } catch (err) {
-      setMembersError(err instanceof Error ? err.message : 'Failed to update member.');
-    } finally {
-      setMemberBusyId(null);
-    }
-  }
-
-  async function handleDeleteMember(userId: string) {
-    setMemberBusyId(userId);
-    setMembersError(null);
-    try {
-      await deleteMember(userId);
-      setMembers((prev) => prev.filter((m) => m.user_id !== userId));
-    } catch (err) {
-      setMembersError(err instanceof Error ? err.message : 'Failed to remove member.');
-    } finally {
-      setMemberBusyId(null);
-    }
-  }
 
   useEffect(() => {
     setSampleRandom(generateRandomToken(5));
@@ -407,9 +328,6 @@ function SettingsContent({ projectSlug }: { projectSlug: string }) {
             >
               <i className={`${item.icon} icon icon--sm`} aria-hidden="true" />
               <span>{item.label}</span>
-              {item.id === 'members' && pendingMembers.length > 0 && (
-                <span className="tab-badge">{pendingMembers.length}</span>
-              )}
             </button>
           ))}
         </div>
@@ -1226,190 +1144,7 @@ function SettingsContent({ projectSlug }: { projectSlug: string }) {
           </section>
         )}
 
-        {activeTab === 'members' && isAdmin && (
-          <section className="settings-section">
-            <div className="members-header">
-              <div>
-                <h2 className="section-heading">Members &amp; signup approvals</h2>
-                <p className="section-desc" style={{ marginBottom: 0 }}>
-                  New signups start as pending and cannot read drafts or edit content until an
-                  admin approves them.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => void loadMembersList()}
-                disabled={membersLoading}
-              >
-                <i className="ri-refresh-line icon icon--sm" aria-hidden="true" />
-                <span>{membersLoading ? 'Refreshing…' : 'Refresh'}</span>
-              </button>
-            </div>
-
-            {membersError && (
-              <div className="notice notice--error" role="alert" style={{ marginTop: 16 }}>
-                {membersError}
-              </div>
-            )}
-
-            <div className="members-group">
-              <h3 className="members-group-title">
-                Pending requests ({pendingMembers.length})
-              </h3>
-              {pendingMembers.length === 0 ? (
-                <div className="notice">No pending signup requests.</div>
-              ) : (
-                <div className="members-list">
-                  {pendingMembers.map((member) => {
-                    const busy = memberBusyId === member.user_id;
-                    return (
-                      <div key={member.user_id} className="member-row">
-                        <div className="member-row-info">
-                          <div className="member-row-email">{member.email}</div>
-                          <div className="member-row-meta">
-                            Requested {formatUpdatedAt(member.created_at)}
-                          </div>
-                        </div>
-                        <div className="member-row-actions">
-                          <button
-                            type="button"
-                            className="btn btn--primary btn--sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void handleUpdateMember(member.user_id, { status: 'approved' })
-                            }
-                          >
-                            <i className="ri-check-line icon icon--sm" aria-hidden="true" />
-                            <span>Approve</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--danger btn--sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void handleUpdateMember(member.user_id, { status: 'rejected' })
-                            }
-                          >
-                            <i className="ri-close-line icon icon--sm" aria-hidden="true" />
-                            <span>Reject</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            <div className="members-group">
-              <h3 className="members-group-title">
-                Approved members ({approvedMembers.length})
-              </h3>
-              <div className="members-list">
-                {approvedMembers.map((member) => {
-                  const isSelf = member.user_id === user?.id;
-                  const isLastAdmin = member.role === 'admin' && approvedAdminCount <= 1;
-                  const busy = memberBusyId === member.user_id;
-                  return (
-                    <div key={member.user_id} className="member-row">
-                      <div className="member-row-info">
-                        <div className="member-row-email">
-                          <span>{member.email}</span>
-                          {isSelf && <span className="member-tag">you</span>}
-                        </div>
-                        <div className="member-row-meta">
-                          Joined {formatUpdatedAt(member.created_at)}
-                        </div>
-                      </div>
-                      <div className="member-row-actions">
-                        <div
-                          className="segmented"
-                          role="radiogroup"
-                          aria-label={`Role for ${member.email}`}
-                        >
-                          {(['member', 'admin'] as MemberRole[]).map((role) => (
-                            <button
-                              key={role}
-                              type="button"
-                              role="radio"
-                              aria-checked={member.role === role}
-                              className={`segmented-btn${
-                                member.role === role ? ' segmented-btn--active' : ''
-                              }`}
-                              disabled={busy || (isLastAdmin && role !== 'admin')}
-                              onClick={() => void handleUpdateMember(member.user_id, { role })}
-                            >
-                              {role === 'admin' ? 'Admin' : 'Member'}
-                            </button>
-                          ))}
-                        </div>
-                        {!isSelf && (
-                          <button
-                            type="button"
-                            className="btn btn--danger btn--sm"
-                            disabled={busy || isLastAdmin}
-                            onClick={() =>
-                              void handleUpdateMember(member.user_id, { status: 'rejected' })
-                            }
-                            title="Revoke access"
-                          >
-                            Revoke
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {rejectedMembers.length > 0 && (
-              <div className="members-group">
-                <h3 className="members-group-title">
-                  Declined / revoked ({rejectedMembers.length})
-                </h3>
-                <div className="members-list">
-                  {rejectedMembers.map((member) => {
-                    const busy = memberBusyId === member.user_id;
-                    return (
-                      <div key={member.user_id} className="member-row">
-                        <div className="member-row-info">
-                          <div className="member-row-email">{member.email}</div>
-                          <div className="member-row-meta">
-                            Updated {formatUpdatedAt(member.updated_at)}
-                          </div>
-                        </div>
-                        <div className="member-row-actions">
-                          <button
-                            type="button"
-                            className="btn btn--sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void handleUpdateMember(member.user_id, { status: 'approved' })
-                            }
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--danger btn--sm"
-                            disabled={busy}
-                            onClick={() => void handleDeleteMember(member.user_id)}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        {activeTab !== 'members' && activeTab !== 'project' && isAdmin && (
+        {activeTab !== 'project' && isAdmin && (
           <div className="settings-actions" style={{ marginTop: 0 }}>
             <button type="submit" className="btn btn--primary" disabled={disabled}>
               {saving ? (

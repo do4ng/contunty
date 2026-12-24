@@ -267,6 +267,16 @@ export function AppShell({ siteTitle, project, children }: AppShellProps) {
                 >
                   Projects
                 </Link>
+                {isAdmin && (
+                  <Link
+                    href="/members"
+                    className={`nav-link nav-link--desktop${
+                      pathname === '/members' ? ' nav-link--active' : ''
+                    }`}
+                  >
+                    Members
+                  </Link>
+                )}
                 {isApproved && (
                   <Link
                     href="/guide"
@@ -334,6 +344,20 @@ export function AppShell({ siteTitle, project, children }: AppShellProps) {
                       />
                       <span>Projects</span>
                     </Link>
+                    {isAdmin && (
+                      <Link
+                        href="/members"
+                        role="menuitem"
+                        className="nav-menu-item"
+                        onClick={() => setAvatarMenuOpen(false)}
+                      >
+                        <i
+                          className="ri-team-line icon icon--sm"
+                          aria-hidden="true"
+                        />
+                        <span>Members</span>
+                      </Link>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
