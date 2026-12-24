@@ -768,7 +768,7 @@ function DashboardContent() {
                         </button>
                         <button
                           type="button"
-                          className="dir-action-btn"
+                          className="dir-action-btn dir-action-btn--danger"
                           onClick={() => void handleDeleteDirectory(dir)}
                           title="Remove directory (moves content to Root)"
                           aria-label={`Remove ${dir}`}
@@ -1043,7 +1043,7 @@ function DashboardContent() {
                           </Link>
                           <button
                             type="button"
-                            className="btn btn--ghost btn--sm"
+                            className="btn btn--danger btn--sm"
                             onClick={() => setConfirmDeleteId(post.id)}
                           >
                             <i

@@ -238,6 +238,11 @@
   color: var(--ink);
 }
 
+.dir-action-btn--danger,
+.dir-action-btn--danger:hover {
+  color: var(--danger);
+}
+
 .dir-inline-form {
   display: flex;
   align-items: center;

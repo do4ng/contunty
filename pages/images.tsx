@@ -344,7 +344,7 @@ function ImagesContent() {
 
                           <button
                             type="button"
-                            className="btn btn--ghost btn--sm"
+                            className="btn btn--danger btn--sm"
                             onClick={() => setConfirmDeletePath(img.path)}
                             title="Delete image"
                             aria-label={`Delete ${img.name}`}

@@ -1047,7 +1047,7 @@ function SettingsContent() {
                           </button>
                           <button
                             type="button"
-                            className="btn btn--ghost btn--sm"
+                            className="btn btn--danger btn--sm"
                             disabled={busy}
                             onClick={() =>
                               void handleUpdateMember(member.user_id, { status: 'rejected' })
@@ -1109,7 +1109,7 @@ function SettingsContent() {
                         {!isSelf && (
                           <button
                             type="button"
-                            className="btn btn--ghost btn--sm"
+                            className="btn btn--danger btn--sm"
                             disabled={busy || isLastAdmin}
                             onClick={() =>
                               void handleUpdateMember(member.user_id, { status: 'rejected' })
@@ -1155,7 +1155,7 @@ function SettingsContent() {
                           </button>
                           <button
                             type="button"
-                            className="btn btn--ghost btn--sm"
+                            className="btn btn--danger btn--sm"
                             disabled={busy}
                             onClick={() => void handleDeleteMember(member.user_id)}
                           >
@@ -1188,7 +1188,7 @@ function SettingsContent() {
             </button>
             <button
               type="button"
-              className="btn btn--ghost"
+              className="btn btn--danger"
               onClick={handleReset}
               disabled={disabled}
             >
