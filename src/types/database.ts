@@ -1,7 +1,25 @@
 export type PostMetadata = Record<string, string>;
 
+export interface Project {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  site_title?: string;
+  site_intro?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectInput {
+  name: string;
+  slug: string;
+  description?: string;
+}
+
 export interface Post {
   id: string;
+  project_id: string;
   slug: string;
   title: string;
   content: string;
@@ -26,6 +44,7 @@ export interface PostInput {
 }
 
 export interface Setting {
+  project_id: string;
   key: string;
   value: string;
   updated_at: string;

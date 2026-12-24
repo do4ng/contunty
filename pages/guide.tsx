@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Head } from 'sendary/components';
 import { AppShell } from '../src/components/AppShell';
-import { RequireAuth } from '../src/lib/auth';
+import { RequireAuth, useAuth } from '../src/lib/auth';
 import { getCachedHighlightedCode, highlightCode } from '../src/lib/shiki';
-import { useSettings } from '../src/lib/store';
+import { useProjects, useSettings } from '../src/lib/store';
 
 type GuideTab = 'overview' | 'sdk' | 'rest' | 'security' | 'agent';
 
@@ -75,8 +75,18 @@ function CodeCard({ title, code, lang }: CodeCardProps) {
 
 function GuideContent() {
   const [tab, setTab] = useState<GuideTab>('overview');
-  const { settings } = useSettings();
-  const siteTitle = settings.site_title;
+  const { isApproved } = useAuth();
+  const { projects } = useProjects(isApproved);
+  const activeProject = projects[0] ?? null;
+  const { settings } = useSettings(
+    activeProject?.id,
+    Boolean(activeProject),
+    activeProject?.slug,
+  );
+  const siteTitle =
+    settings.site_title !== 'contunty'
+      ? settings.site_title
+      : (activeProject?.name ?? 'contunty');
   const env = (import.meta as { env?: ImportMetaEnv }).env;
   const supabaseUrl = env?.VITE_SUPABASE_URL?.trim() || 'https://YOUR_PROJECT_REF.supabase.co';
 

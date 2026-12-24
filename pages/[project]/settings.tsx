@@ -1,22 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Head } from 'sendary/components';
-import { AppShell } from '../src/components/AppShell';
-import { Select } from '../src/components/Select';
-import { RequireAuth, useAuth } from '../src/lib/auth';
+import { Head, Link } from 'sendary/components';
+import { useParams, useRouter } from '$sendary-router';
+import { AppShell } from '../../src/components/AppShell';
+import { Select } from '../../src/components/Select';
+import { RequireAuth, useAuth } from '../../src/lib/auth';
 import {
   DEFAULT_SETTINGS,
   deleteMember,
   listMembers,
+  normalizeProjectSlug,
   updateMember,
-} from '../src/lib/api';
-import { useSettings } from '../src/lib/store';
+  validateProjectSlug,
+} from '../../src/lib/api';
+import { getDataStore, useProjectBySlug, useSettings } from '../../src/lib/store';
 import {
   DEFAULT_TITLE_TEMPLATE,
   TEMPLATE_VARIABLES,
   formatUpdatedAt,
   generateRandomToken,
   renderTitleTemplate,
-} from '../src/lib/template';
+} from '../../src/lib/template';
 import type {
   AppSettings,
   DefaultPublishStatus,
@@ -28,8 +31,12 @@ import type {
   MetadataFieldType,
   PrettierProseWrap,
   ThemePreference,
-} from '../src/types/database';
-import { applyThemePreference } from '../src/lib/theme';
+} from '../../src/types/database';
+import { applyThemePreference } from '../../src/lib/theme';
+
+export async function getServerSideProps() {
+  return { props: {} };
+}
 
 type SettingsTab =
   | 'writing'
@@ -38,6 +45,7 @@ type SettingsTab =
   | 'prettier'
   | 'privacy'
   | 'blog'
+  | 'project'
   | 'members';
 
 const FONT_SIZES = [13, 14, 15, 16] as const;
@@ -69,18 +77,37 @@ const SETTINGS_TABS: ReadonlyArray<{
   { id: 'prettier', label: 'Prettier', icon: 'ri-code-s-slash-line' },
   { id: 'privacy', label: 'Privacy', icon: 'ri-shield-user-line' },
   { id: 'blog', label: 'Blog', icon: 'ri-global-line' },
+  { id: 'project', label: 'Project', icon: 'ri-folder-settings-line', adminOnly: true },
   { id: 'members', label: 'Members', icon: 'ri-team-line', adminOnly: true },
 ];
 
-function SettingsContent() {
-  const { user, isAdmin } = useAuth();
-  const { settings: storedSettings, loaded, loading, save } = useSettings();
+function SettingsContent({ projectSlug }: { projectSlug: string }) {
+  const router = useRouter();
+  const { user, isApproved, isAdmin } = useAuth();
+  const {
+    project,
+    loading: projectLoading,
+    notFound: projectNotFound,
+  } = useProjectBySlug(projectSlug, isApproved);
+  const { settings: storedSettings, loaded, loading, save } = useSettings(
+    project?.id,
+    Boolean(project),
+    projectSlug,
+  );
   const [activeTab, setActiveTab] = useState<SettingsTab>('writing');
   const [settings, setSettings] = useState<AppSettings>(storedSettings);
   const [sampleRandom, setSampleRandom] = useState('k7m2x');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [projectName, setProjectName] = useState('');
+  const [projectSlugDraft, setProjectSlugDraft] = useState('');
+  const [projectDesc, setProjectDesc] = useState('');
+  const [projectSaving, setProjectSaving] = useState(false);
+  const [projectSaved, setProjectSaved] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
+  const [deletingProject, setDeletingProject] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
@@ -157,6 +184,23 @@ function SettingsContent() {
   useEffect(() => {
     setSampleRandom(generateRandomToken(5));
   }, []);
+
+  useEffect(() => {
+    dirtyRef.current = false;
+    setSaved(false);
+    setSettings(storedSettings);
+  }, [project?.id]);
+
+  useEffect(() => {
+    if (project) {
+      setProjectName(project.name);
+      setProjectSlugDraft(project.slug);
+      setProjectDesc(project.description);
+      setProjectSaved(false);
+      setProjectError(null);
+      setConfirmDeleteProject(false);
+    }
+  }, [project]);
 
   useEffect(() => {
     if (loaded && !dirtyRef.current) {
@@ -258,18 +302,89 @@ function SettingsContent() {
     }
   }
 
+  async function handleSaveProject() {
+    if (!project) return;
+    const trimmedName = projectName.trim();
+    if (!trimmedName) {
+      setProjectError('Project name is required.');
+      return;
+    }
+    const normalizedSlug = normalizeProjectSlug(projectSlugDraft);
+    const slugErr = validateProjectSlug(normalizedSlug);
+    if (slugErr) {
+      setProjectError(slugErr);
+      return;
+    }
+
+    setProjectSaving(true);
+    setProjectSaved(false);
+    setProjectError(null);
+    try {
+      const updated = await getDataStore().updateProject(project.id, {
+        name: trimmedName,
+        slug: normalizedSlug,
+        description: projectDesc.trim(),
+      });
+      setProjectSaved(true);
+      if (updated.slug !== project.slug) {
+        void router.replace(`/${encodeURIComponent(updated.slug)}/settings`);
+      }
+    } catch (err) {
+      setProjectError(err instanceof Error ? err.message : 'Failed to update project.');
+    } finally {
+      setProjectSaving(false);
+    }
+  }
+
+  async function handleDeleteProject() {
+    if (!project) return;
+    setDeletingProject(true);
+    setProjectError(null);
+    try {
+      await getDataStore().deleteProject(project.id);
+      void router.replace('/');
+    } catch (err) {
+      setProjectError(err instanceof Error ? err.message : 'Failed to delete project.');
+      setDeletingProject(false);
+    }
+  }
+
   const disabled = loading || saving || !isAdmin;
   const visibleTabs = useMemo(
     () => SETTINGS_TABS.filter((item) => !item.adminOnly || isAdmin),
     [isAdmin],
   );
 
+  if (projectLoading && !project) {
+    return (
+      <AppShell>
+        <div className="empty-state">Loading project…</div>
+      </AppShell>
+    );
+  }
+
+  if (projectNotFound || !project) {
+    return (
+      <AppShell>
+        <div className="empty-state">
+          <p>Project not found.</p>
+          <Link href="/" className="btn">
+            Back to projects
+          </Link>
+        </div>
+      </AppShell>
+    );
+  }
+
+  const siteTitle =
+    settings.site_title !== 'contunty' ? settings.site_title : project.name;
+
   return (
     <>
       <Head>
-        <title>{`${settings.site_title} - contunty`}</title>
+        <title>{`${siteTitle} - contunty`}</title>
       </Head>
-      <AppShell siteTitle={settings.site_title}>
+      <AppShell siteTitle={siteTitle} project={project}>
       <div className="page-header">
         <div>
           <h1 className="page-title">Settings</h1>
@@ -988,6 +1103,129 @@ function SettingsContent() {
           </section>
         )}
 
+        {activeTab === 'project' && isAdmin && (
+          <section className="settings-section">
+            <h2 className="section-heading">Project</h2>
+            <p className="section-desc">
+              Rename this project, update its URL slug (<code>/{project.slug}</code>), or
+              permanently delete it and all its posts and settings.
+            </p>
+
+            {projectError && (
+              <div className="notice notice--error" role="alert" style={{ marginBottom: 16 }}>
+                {projectError}
+              </div>
+            )}
+
+            <div className="settings-fields">
+              <div className="field">
+                <label htmlFor="project-edit-name" className="field-label">
+                  Project name
+                </label>
+                <input
+                  id="project-edit-name"
+                  type="text"
+                  className="input"
+                  value={projectName}
+                  onChange={(e) => {
+                    setProjectName(e.target.value);
+                    setProjectSaved(false);
+                  }}
+                  disabled={projectSaving}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="project-edit-slug" className="field-label">
+                  URL slug
+                </label>
+                <input
+                  id="project-edit-slug"
+                  type="text"
+                  className="input input--mono"
+                  value={projectSlugDraft}
+                  onChange={(e) => {
+                    setProjectSlugDraft(e.target.value);
+                    setProjectSaved(false);
+                  }}
+                  disabled={projectSaving}
+                />
+                <span className="field-hint">
+                  Accessible at <code>/{normalizeProjectSlug(projectSlugDraft) || project.slug}</code>
+                </span>
+              </div>
+
+              <div className="field">
+                <label htmlFor="project-edit-desc" className="field-label">
+                  Description
+                </label>
+                <input
+                  id="project-edit-desc"
+                  type="text"
+                  className="input"
+                  value={projectDesc}
+                  onChange={(e) => {
+                    setProjectDesc(e.target.value);
+                    setProjectSaved(false);
+                  }}
+                  disabled={projectSaving}
+                />
+              </div>
+
+              <div className="settings-actions" style={{ marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => void handleSaveProject()}
+                  disabled={projectSaving}
+                >
+                  {projectSaving ? 'Saving…' : 'Update project'}
+                </button>
+                {projectSaved && <span className="muted-caption">Saved.</span>}
+              </div>
+            </div>
+
+            <div className="setting-row" style={{ marginTop: 28 }}>
+              <div className="setting-row-copy">
+                <div className="setting-row-title">Delete project</div>
+                <div className="setting-row-desc">
+                  Permanently deletes this project, all its content, and its settings.
+                </div>
+              </div>
+              <div className="member-row-actions">
+                {confirmDeleteProject ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn--danger btn--sm"
+                      disabled={deletingProject}
+                      onClick={() => void handleDeleteProject()}
+                    >
+                      {deletingProject ? 'Deleting…' : 'Confirm delete'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      disabled={deletingProject}
+                      onClick={() => setConfirmDeleteProject(false)}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn--danger btn--sm"
+                    onClick={() => setConfirmDeleteProject(true)}
+                  >
+                    Delete project
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
         {activeTab === 'members' && isAdmin && (
           <section className="settings-section">
             <div className="members-header">
@@ -1171,7 +1409,7 @@ function SettingsContent() {
           </section>
         )}
 
-        {activeTab !== 'members' && isAdmin && (
+        {activeTab !== 'members' && activeTab !== 'project' && isAdmin && (
           <div className="settings-actions" style={{ marginTop: 0 }}>
             <button type="submit" className="btn btn--primary" disabled={disabled}>
               {saving ? (
@@ -1205,9 +1443,13 @@ function SettingsContent() {
 }
 
 export default function SettingsPage() {
+  const params = useParams();
+  const rawProject = params?.project;
+  const projectSlug = Array.isArray(rawProject) ? rawProject[0] : (rawProject ?? '');
+
   return (
     <RequireAuth>
-      <SettingsContent />
+      <SettingsContent projectSlug={projectSlug} />
     </RequireAuth>
   );
 }

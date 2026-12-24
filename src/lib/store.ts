@@ -2,13 +2,17 @@ import { useEffect, useSyncExternalStore } from 'react';
 import {
   DEFAULT_SETTINGS,
   createPost as apiCreatePost,
+  createProject as apiCreateProject,
   deleteImage as apiDeleteImage,
   deletePost as apiDeletePost,
+  deleteProject as apiDeleteProject,
   getPostById as apiGetPostById,
   getPublicSiteInfo as apiGetPublicSiteInfo,
   getSettings as apiGetSettings,
   listImages as apiListImages,
   listPosts as apiListPosts,
+  listProjects as apiListProjects,
+  listPublicProjects as apiListPublicProjects,
   normalizeDirectoryList,
   normalizeDirectoryName,
   renamePostsDirectory as apiRenamePostsDirectory,
@@ -17,6 +21,7 @@ import {
   updatePost as apiUpdatePost,
   updatePostDirectory as apiUpdatePostDirectory,
   updatePostPositions as apiUpdatePostPositions,
+  updateProject as apiUpdateProject,
   uploadImageWithMeta as apiUploadImageWithMeta,
 } from './api';
 import { applyThemePreference } from './theme';
@@ -26,14 +31,15 @@ import type {
   Post,
   PostInput,
   PostSummary,
+  Project,
+  ProjectInput,
   StorageImage,
 } from '../types/database';
 
-interface DataStoreState {
+export interface ProjectDataSlice {
   settings: AppSettings;
   settingsLoaded: boolean;
   settingsLoading: boolean;
-  editorViewMode: EditorDefaultView | null;
   posts: PostSummary[];
   postsLoaded: boolean;
   postsLoading: boolean;
@@ -45,40 +51,62 @@ interface DataStoreState {
   imagesError: string | null;
 }
 
+export interface DataStoreState {
+  projects: Project[];
+  projectsLoaded: boolean;
+  projectsLoading: boolean;
+  projectsError: string | null;
+  projectsScope: 'approved' | 'public' | null;
+  editorViewMode: EditorDefaultView | null;
+  byProject: Record<string, ProjectDataSlice>;
+}
+
 interface DataStore {
   getState: () => DataStoreState;
   subscribe: (listener: () => void) => () => void;
-  loadSettings: (force?: boolean) => Promise<AppSettings>;
-  loadPublicSiteInfo: () => Promise<{ site_title: string; site_intro: string }>;
-  updateSettings: (next: AppSettings) => Promise<AppSettings>;
+  getProjectSlice: (projectId: string) => ProjectDataSlice;
+  loadProjects: (isApproved: boolean, force?: boolean) => Promise<Project[]>;
+  createProject: (input: ProjectInput) => Promise<Project>;
+  updateProject: (id: string, input: Partial<ProjectInput>) => Promise<Project>;
+  deleteProject: (id: string) => Promise<void>;
+  loadSettings: (projectId: string, force?: boolean) => Promise<AppSettings>;
+  loadPublicSiteInfo: (
+    projectId: string,
+    projectSlug?: string,
+  ) => Promise<{ site_title: string; site_intro: string }>;
+  updateSettings: (projectId: string, next: AppSettings) => Promise<AppSettings>;
   setEditorViewMode: (mode: EditorDefaultView) => void;
-  loadPosts: (force?: boolean) => Promise<PostSummary[]>;
-  getCachedPost: (idOrSlug: string) => Post | null;
-  loadPostById: (id: string, force?: boolean) => Promise<Post | null>;
-  seedPost: (post: Post) => void;
-  createPost: (input: PostInput) => Promise<Post>;
-  updatePost: (id: string, input: PostInput) => Promise<Post>;
-  movePost: (id: string, directory: string) => Promise<void>;
-  reorderPosts: (draggedId: string, targetId: string, placement: 'before' | 'after') => Promise<void>;
-  deletePost: (id: string) => Promise<void>;
-  addDirectory: (name: string) => Promise<string[]>;
-  renameDirectory: (oldName: string, newName: string) => Promise<string[]>;
-  deleteDirectory: (name: string) => Promise<string[]>;
-  loadImages: (force?: boolean) => Promise<StorageImage[]>;
-  uploadImage: (file: File) => Promise<StorageImage>;
-  deleteImage: (path: string) => Promise<void>;
+  loadPosts: (projectId: string, force?: boolean) => Promise<PostSummary[]>;
+  getCachedPost: (projectId: string, idOrSlug: string) => Post | null;
+  loadPostById: (projectId: string, idOrSlug: string, force?: boolean) => Promise<Post | null>;
+  seedPost: (projectId: string, post: Post) => void;
+  createPost: (projectId: string, input: PostInput) => Promise<Post>;
+  updatePost: (projectId: string, id: string, input: PostInput) => Promise<Post>;
+  movePost: (projectId: string, id: string, directory: string) => Promise<void>;
+  reorderPosts: (
+    projectId: string,
+    draggedId: string,
+    targetId: string,
+    placement: 'before' | 'after',
+  ) => Promise<void>;
+  deletePost: (projectId: string, id: string) => Promise<void>;
+  addDirectory: (projectId: string, name: string) => Promise<string[]>;
+  renameDirectory: (projectId: string, oldName: string, newName: string) => Promise<string[]>;
+  deleteDirectory: (projectId: string, name: string) => Promise<string[]>;
+  loadImages: (projectId: string, force?: boolean) => Promise<StorageImage[]>;
+  uploadImage: (projectId: string, file: File) => Promise<StorageImage>;
+  deleteImage: (projectId: string, path: string) => Promise<void>;
   clear: () => void;
 }
 
 declare global {
-  var __CONTUNTY_DATA_STORE__: DataStore | undefined;
+  var __CONTUNTY_DATA_STORE_V2__: DataStore | undefined;
 }
 
-const INITIAL_STATE: DataStoreState = {
+export const EMPTY_PROJECT_SLICE: ProjectDataSlice = {
   settings: DEFAULT_SETTINGS,
   settingsLoaded: false,
   settingsLoading: false,
-  editorViewMode: null,
   posts: [],
   postsLoaded: false,
   postsLoading: false,
@@ -90,9 +118,20 @@ const INITIAL_STATE: DataStoreState = {
   imagesError: null,
 };
 
+const INITIAL_STATE: DataStoreState = {
+  projects: [],
+  projectsLoaded: false,
+  projectsLoading: false,
+  projectsError: null,
+  projectsScope: null,
+  editorViewMode: null,
+  byProject: {},
+};
+
 function toSummary(post: Post): PostSummary {
   return {
     id: post.id,
+    project_id: post.project_id,
     slug: post.slug,
     title: post.title,
     directory: post.directory ?? '',
@@ -104,16 +143,21 @@ function toSummary(post: Post): PostSummary {
   };
 }
 
-const STORAGE_CACHE_KEY = 'contunty_cache_v1';
-const POST_CACHE_PREFIX = 'contunty_post_v1:';
-const POST_CACHE_INDEX_KEY = 'contunty_post_index_v1';
+const STORAGE_CACHE_KEY = 'contunty_cache_v2';
+const POST_CACHE_PREFIX = 'contunty_post_v2:';
+const POST_CACHE_INDEX_KEY = 'contunty_post_index_v2';
 const MAX_CACHED_POSTS = 30;
 const POST_CACHE_TTL_MS = 5 * 60 * 1000;
 
-interface PersistedCache {
+interface PersistedProjectSlice {
   settings?: AppSettings;
-  editorViewMode?: EditorDefaultView;
   posts?: PostSummary[];
+}
+
+interface PersistedCache {
+  projects?: Project[];
+  editorViewMode?: EditorDefaultView;
+  byProject?: Record<string, PersistedProjectSlice>;
 }
 
 interface PostCacheIndex {
@@ -134,6 +178,10 @@ function normalizeEditorViewMode(raw: unknown): EditorDefaultView | null {
   return raw === 'write' || raw === 'split' || raw === 'preview' ? raw : null;
 }
 
+function slugCacheKey(projectId: string, slug: string): string {
+  return `${projectId}:${slug}`;
+}
+
 function readPersistedCache(): PersistedCache | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -149,10 +197,17 @@ function readPersistedCache(): PersistedCache | null {
 function writePersistedCache(state: DataStoreState): void {
   if (typeof window === 'undefined') return;
   try {
+    const byProject: Record<string, PersistedProjectSlice> = {};
+    for (const [projectId, slice] of Object.entries(state.byProject)) {
+      byProject[projectId] = {
+        settings: slice.settings,
+        posts: slice.posts,
+      };
+    }
     const payload: PersistedCache = {
-      settings: state.settings,
+      projects: state.projects,
       ...(state.editorViewMode ? { editorViewMode: state.editorViewMode } : {}),
-      posts: state.posts,
+      byProject,
     };
     window.localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(payload));
   } catch {
@@ -187,14 +242,15 @@ function writePostCacheIndex(index: PostCacheIndex): void {
 }
 
 function readCachedPostFromStorage(
+  projectId: string,
   idOrSlug: string,
   posts: PostSummary[],
 ): CachedPostEntry | null {
-  if (typeof window === 'undefined' || !idOrSlug) return null;
+  if (typeof window === 'undefined' || !projectId || !idOrSlug) return null;
   try {
     const index = readPostCacheIndex();
     const resolvedId =
-      index.bySlug[idOrSlug] ??
+      index.bySlug[slugCacheKey(projectId, idOrSlug)] ??
       posts.find((p) => p.slug === idOrSlug || p.id === idOrSlug)?.id ??
       idOrSlug;
     const raw = window.localStorage.getItem(`${POST_CACHE_PREFIX}${resolvedId}`);
@@ -205,9 +261,12 @@ function readCachedPostFromStorage(
       typeof parsed !== 'object' ||
       !parsed.post ||
       typeof parsed.post.id !== 'string' ||
+      parsed.post.project_id !== projectId ||
       !isCacheFresh(parsed.cachedAt)
     ) {
-      removeCachedPostFromStorage(resolvedId);
+      if (parsed?.post?.project_id === projectId || !isCacheFresh(parsed?.cachedAt)) {
+        removeCachedPostFromStorage(resolvedId);
+      }
       return null;
     }
     return { post: parsed.post, cachedAt: parsed.cachedAt as number };
@@ -222,21 +281,22 @@ function writeCachedPostToStorage(post: Post, cachedAt = Date.now()): void {
     const entry: CachedPostEntry = { post, cachedAt };
     window.localStorage.setItem(`${POST_CACHE_PREFIX}${post.id}`, JSON.stringify(entry));
     const index = readPostCacheIndex();
-    for (const [slug, id] of Object.entries(index.bySlug)) {
-      if (id === post.id && slug !== post.slug) {
-        delete index.bySlug[slug];
+    const targetSlugKey = slugCacheKey(post.project_id, post.slug);
+    for (const [k, id] of Object.entries(index.bySlug)) {
+      if (id === post.id && k !== targetSlugKey) {
+        delete index.bySlug[k];
       }
     }
-    if (post.slug) {
-      index.bySlug[post.slug] = post.id;
+    if (post.slug && post.project_id) {
+      index.bySlug[targetSlugKey] = post.id;
     }
     index.order = [...index.order.filter((id) => id !== post.id), post.id];
     while (index.order.length > MAX_CACHED_POSTS) {
       const evictedId = index.order.shift();
       if (!evictedId) break;
       window.localStorage.removeItem(`${POST_CACHE_PREFIX}${evictedId}`);
-      for (const [slug, id] of Object.entries(index.bySlug)) {
-        if (id === evictedId) delete index.bySlug[slug];
+      for (const [k, id] of Object.entries(index.bySlug)) {
+        if (id === evictedId) delete index.bySlug[k];
       }
     }
     writePostCacheIndex(index);
@@ -251,8 +311,8 @@ function removeCachedPostFromStorage(id: string): void {
     window.localStorage.removeItem(`${POST_CACHE_PREFIX}${id}`);
     const index = readPostCacheIndex();
     index.order = index.order.filter((item) => item !== id);
-    for (const [slug, mappedId] of Object.entries(index.bySlug)) {
-      if (mappedId === id) delete index.bySlug[slug];
+    for (const [k, mappedId] of Object.entries(index.bySlug)) {
+      if (mappedId === id) delete index.bySlug[k];
     }
     writePostCacheIndex(index);
   } catch {
@@ -270,7 +330,7 @@ function clearPersistedCache(): void {
     }
     for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
       const key = window.localStorage.key(i);
-      if (key && key.startsWith(POST_CACHE_PREFIX)) {
+      if (key && (key.startsWith(POST_CACHE_PREFIX) || key === 'contunty_cache_v1')) {
         window.localStorage.removeItem(key);
       }
     }
@@ -282,24 +342,40 @@ function clearPersistedCache(): void {
 
 function createDataStore(): DataStore {
   const persisted = readPersistedCache();
+  const initialByProject: Record<string, ProjectDataSlice> = {};
+  if (persisted?.byProject && typeof persisted.byProject === 'object') {
+    for (const [projectId, slice] of Object.entries(persisted.byProject)) {
+      initialByProject[projectId] = {
+        ...EMPTY_PROJECT_SLICE,
+        settings: slice?.settings
+          ? { ...DEFAULT_SETTINGS, ...slice.settings }
+          : DEFAULT_SETTINGS,
+        posts: Array.isArray(slice?.posts) ? slice.posts : [],
+        postsById: {},
+      };
+    }
+  }
+
   let state: DataStoreState = {
     ...INITIAL_STATE,
-    settings: persisted?.settings
-      ? { ...DEFAULT_SETTINGS, ...persisted.settings }
-      : DEFAULT_SETTINGS,
+    projects: Array.isArray(persisted?.projects) ? persisted.projects : [],
     editorViewMode: normalizeEditorViewMode(persisted?.editorViewMode),
-    posts: Array.isArray(persisted?.posts) ? persisted.posts : [],
-    postsById: {},
+    byProject: initialByProject,
   };
   const listeners = new Set<() => void>();
 
-  let settingsInFlight: Promise<AppSettings> | null = null;
-  let publicInfoLoaded = false;
-  let publicInfoInFlight: Promise<{ site_title: string; site_intro: string }> | null = null;
-  let postsInFlight: Promise<PostSummary[]> | null = null;
-  let imagesInFlight: Promise<StorageImage[]> | null = null;
+  let projectsInFlight: Promise<Project[]> | null = null;
+  const settingsInFlight = new Map<string, Promise<AppSettings>>();
+  const publicInfoLoaded = new Set<string>();
+  const publicInfoInFlight = new Map<string, Promise<{ site_title: string; site_intro: string }>>();
+  const postsInFlight = new Map<string, Promise<PostSummary[]>>();
+  const imagesInFlight = new Map<string, Promise<StorageImage[]>>();
   const postByIdInFlight = new Map<string, Promise<Post | null>>();
   const postCachedAt = new Map<string, number>();
+
+  function getProjectSlice(projectId: string): ProjectDataSlice {
+    return state.byProject[projectId] ?? EMPTY_PROJECT_SLICE;
+  }
 
   function emit(patch: Partial<DataStoreState>, persist = false) {
     state = { ...state, ...patch };
@@ -311,19 +387,117 @@ function createDataStore(): DataStore {
     }
   }
 
-  async function loadSettings(force = false): Promise<AppSettings> {
-    if (!force && state.settingsLoaded) {
-      return state.settings;
+  function emitSlice(
+    projectId: string,
+    patch: Partial<ProjectDataSlice>,
+    persist = false,
+  ) {
+    const current = getProjectSlice(projectId);
+    const nextSlice: ProjectDataSlice = { ...current, ...patch };
+    emit(
+      {
+        byProject: {
+          ...state.byProject,
+          [projectId]: nextSlice,
+        },
+      },
+      persist,
+    );
+  }
+
+  async function loadProjects(isApproved: boolean, force = false): Promise<Project[]> {
+    const scope = isApproved ? 'approved' : 'public';
+    if (!force && state.projectsLoaded && state.projectsScope === scope) {
+      return state.projects;
     }
-    if (settingsInFlight) {
-      return settingsInFlight;
+    if (projectsInFlight && state.projectsScope === scope) {
+      return projectsInFlight;
     }
 
-    emit({ settingsLoading: true });
-    settingsInFlight = apiGetSettings()
+    emit({ projectsLoading: true, projectsError: null, projectsScope: scope });
+    projectsInFlight = (isApproved ? apiListProjects() : apiListPublicProjects())
+      .then((rows) => {
+        emit(
+          {
+            projects: rows,
+            projectsLoaded: true,
+            projectsLoading: false,
+            projectsError: null,
+            projectsScope: scope,
+          },
+          true,
+        );
+        return rows;
+      })
+      .catch((err) => {
+        emit({
+          projectsLoading: false,
+          projectsError: err instanceof Error ? err.message : 'Failed to load projects.',
+        });
+        throw err;
+      })
+      .finally(() => {
+        projectsInFlight = null;
+      });
+
+    return projectsInFlight;
+  }
+
+  async function createProject(input: ProjectInput): Promise<Project> {
+    const created = await apiCreateProject(input);
+    emit(
+      {
+        projects: [...state.projects.filter((p) => p.id !== created.id), created],
+        projectsLoaded: true,
+      },
+      true,
+    );
+    return created;
+  }
+
+  async function updateProject(
+    id: string,
+    input: Partial<ProjectInput>,
+  ): Promise<Project> {
+    const updated = await apiUpdateProject(id, input);
+    emit(
+      {
+        projects: state.projects.map((p) => (p.id === id ? updated : p)),
+      },
+      true,
+    );
+    return updated;
+  }
+
+  async function deleteProject(id: string): Promise<void> {
+    await apiDeleteProject(id);
+    const nextByProject = { ...state.byProject };
+    delete nextByProject[id];
+    emit(
+      {
+        projects: state.projects.filter((p) => p.id !== id),
+        byProject: nextByProject,
+      },
+      true,
+    );
+  }
+
+  async function loadSettings(projectId: string, force = false): Promise<AppSettings> {
+    const slice = getProjectSlice(projectId);
+    if (!force && slice.settingsLoaded) {
+      return slice.settings;
+    }
+    const existing = settingsInFlight.get(projectId);
+    if (existing) {
+      return existing;
+    }
+
+    emitSlice(projectId, { settingsLoading: true });
+    const promise = apiGetSettings(projectId)
       .then((loaded) => {
         applyThemePreference(loaded.editor_theme);
-        emit(
+        emitSlice(
+          projectId,
           {
             settings: loaded,
             settingsLoaded: true,
@@ -334,34 +508,42 @@ function createDataStore(): DataStore {
         return loaded;
       })
       .catch((err) => {
-        emit({ settingsLoading: false });
+        emitSlice(projectId, { settingsLoading: false });
         throw err;
       })
       .finally(() => {
-        settingsInFlight = null;
+        settingsInFlight.delete(projectId);
       });
 
-    return settingsInFlight;
+    settingsInFlight.set(projectId, promise);
+    return promise;
   }
 
-  async function loadPublicSiteInfo(): Promise<{ site_title: string; site_intro: string }> {
-    if (state.settingsLoaded || publicInfoLoaded) {
+  async function loadPublicSiteInfo(
+    projectId: string,
+    projectSlug?: string,
+  ): Promise<{ site_title: string; site_intro: string }> {
+    const slice = getProjectSlice(projectId);
+    if (slice.settingsLoaded || publicInfoLoaded.has(projectId)) {
       return {
-        site_title: state.settings.site_title,
-        site_intro: state.settings.site_intro,
+        site_title: slice.settings.site_title,
+        site_intro: slice.settings.site_intro,
       };
     }
-    if (publicInfoInFlight) {
-      return publicInfoInFlight;
+    const existing = publicInfoInFlight.get(projectId);
+    if (existing) {
+      return existing;
     }
 
-    publicInfoInFlight = apiGetPublicSiteInfo()
+    const promise = apiGetPublicSiteInfo(projectSlug)
       .then((info) => {
-        publicInfoLoaded = true;
-        emit(
+        publicInfoLoaded.add(projectId);
+        const latest = getProjectSlice(projectId);
+        emitSlice(
+          projectId,
           {
             settings: {
-              ...state.settings,
+              ...latest.settings,
               site_title: info.site_title,
               site_intro: info.site_intro,
             },
@@ -371,38 +553,43 @@ function createDataStore(): DataStore {
         return info;
       })
       .finally(() => {
-        publicInfoInFlight = null;
+        publicInfoInFlight.delete(projectId);
       });
 
-    return publicInfoInFlight;
+    publicInfoInFlight.set(projectId, promise);
+    return promise;
   }
 
-  async function updateSettings(next: AppSettings): Promise<AppSettings> {
+  async function updateSettings(projectId: string, next: AppSettings): Promise<AppSettings> {
     applyThemePreference(next.editor_theme);
-    const persisted = await apiSaveSettings(next);
-    emit(
+    const persistedSettings = await apiSaveSettings(projectId, next);
+    emitSlice(
+      projectId,
       {
-        settings: persisted,
+        settings: persistedSettings,
         settingsLoaded: true,
         settingsLoading: false,
       },
       true,
     );
-    return persisted;
+    return persistedSettings;
   }
 
-  async function loadPosts(force = false): Promise<PostSummary[]> {
-    if (!force && state.postsLoaded) {
-      return state.posts;
+  async function loadPosts(projectId: string, force = false): Promise<PostSummary[]> {
+    const slice = getProjectSlice(projectId);
+    if (!force && slice.postsLoaded) {
+      return slice.posts;
     }
-    if (postsInFlight) {
-      return postsInFlight;
+    const existing = postsInFlight.get(projectId);
+    if (existing) {
+      return existing;
     }
 
-    emit({ postsLoading: true, postsError: null });
-    postsInFlight = apiListPosts()
+    emitSlice(projectId, { postsLoading: true, postsError: null });
+    const promise = apiListPosts(projectId)
       .then((rows) => {
-        emit(
+        emitSlice(
+          projectId,
           {
             posts: rows,
             postsLoaded: true,
@@ -414,96 +601,111 @@ function createDataStore(): DataStore {
         return rows;
       })
       .catch((err) => {
-        emit({
+        emitSlice(projectId, {
           postsLoading: false,
           postsError: err instanceof Error ? err.message : 'Failed to load posts.',
         });
         throw err;
       })
       .finally(() => {
-        postsInFlight = null;
+        postsInFlight.delete(projectId);
       });
 
-    return postsInFlight;
+    postsInFlight.set(projectId, promise);
+    return promise;
   }
 
-  function findFreshMemoryPost(idOrSlug: string): Post | null {
-    const direct = state.postsById[idOrSlug];
+  function findFreshMemoryPost(projectId: string, idOrSlug: string): Post | null {
+    const slice = getProjectSlice(projectId);
+    const direct = slice.postsById[idOrSlug];
     if (direct && isCacheFresh(postCachedAt.get(direct.id))) {
       return direct;
     }
-    const bySlug = Object.values(state.postsById).find((p) => p.slug === idOrSlug);
+    const bySlug = Object.values(slice.postsById).find((p) => p.slug === idOrSlug);
     if (bySlug && isCacheFresh(postCachedAt.get(bySlug.id))) {
       return bySlug;
     }
     return null;
   }
 
-  function getCachedPost(idOrSlug: string): Post | null {
-    if (!idOrSlug) return null;
-    const mem = findFreshMemoryPost(idOrSlug);
+  function getCachedPost(projectId: string, idOrSlug: string): Post | null {
+    if (!projectId || !idOrSlug) return null;
+    const mem = findFreshMemoryPost(projectId, idOrSlug);
     if (mem) return mem;
-    const fromStorage = readCachedPostFromStorage(idOrSlug, state.posts);
+    const slice = getProjectSlice(projectId);
+    const fromStorage = readCachedPostFromStorage(projectId, idOrSlug, slice.posts);
     return fromStorage ? fromStorage.post : null;
   }
 
-  async function loadPostById(idOrSlug: string, force = false): Promise<Post | null> {
-    if (!idOrSlug) return null;
+  async function loadPostById(
+    projectId: string,
+    idOrSlug: string,
+    force = false,
+  ): Promise<Post | null> {
+    if (!projectId || !idOrSlug) return null;
+    const slice = getProjectSlice(projectId);
     if (!force) {
-      const mem = findFreshMemoryPost(idOrSlug);
+      const mem = findFreshMemoryPost(projectId, idOrSlug);
       if (mem) return mem;
-      const fromStorage = readCachedPostFromStorage(idOrSlug, state.posts);
+      const fromStorage = readCachedPostFromStorage(projectId, idOrSlug, slice.posts);
       if (fromStorage) {
         postCachedAt.set(fromStorage.post.id, fromStorage.cachedAt);
-        emit({ postsById: { ...state.postsById, [fromStorage.post.id]: fromStorage.post } });
+        emitSlice(projectId, {
+          postsById: { ...slice.postsById, [fromStorage.post.id]: fromStorage.post },
+        });
         return fromStorage.post;
       }
     }
 
-    const existing = postByIdInFlight.get(idOrSlug);
+    const inflightKey = `${projectId}:${idOrSlug}`;
+    const existing = postByIdInFlight.get(inflightKey);
     if (existing) {
       return existing;
     }
 
-    const promise = apiGetPostById(idOrSlug)
+    const promise = apiGetPostById(projectId, idOrSlug)
       .then((post) => {
         if (post) {
           const now = Date.now();
           postCachedAt.set(post.id, now);
           writeCachedPostToStorage(post, now);
-          emit({
-            postsById: { ...state.postsById, [post.id]: post },
+          const latest = getProjectSlice(projectId);
+          emitSlice(projectId, {
+            postsById: { ...latest.postsById, [post.id]: post },
           });
         }
         return post;
       })
       .finally(() => {
-        postByIdInFlight.delete(idOrSlug);
+        postByIdInFlight.delete(inflightKey);
       });
 
-    postByIdInFlight.set(idOrSlug, promise);
+    postByIdInFlight.set(inflightKey, promise);
     return promise;
   }
 
-  async function createPost(input: PostInput): Promise<Post> {
+  async function createPost(projectId: string, input: PostInput): Promise<Post> {
+    const slice = getProjectSlice(projectId);
     const minPos =
-      state.posts.length > 0
-        ? Math.min(...state.posts.map((p) => p.position ?? 0))
+      slice.posts.length > 0
+        ? Math.min(...slice.posts.map((p) => p.position ?? 0))
         : 0;
-    const created = await apiCreatePost({
+    const created = await apiCreatePost(projectId, {
       ...input,
       position: input.position ?? minPos - 1,
     });
     const summary = toSummary(created);
-    const nextPosts = [summary, ...state.posts.filter((p) => p.id !== created.id)];
+    const latest = getProjectSlice(projectId);
+    const nextPosts = [summary, ...latest.posts.filter((p) => p.id !== created.id)];
 
     const now = Date.now();
     postCachedAt.set(created.id, now);
     writeCachedPostToStorage(created, now);
-    emit(
+    emitSlice(
+      projectId,
       {
         posts: nextPosts,
-        postsById: { ...state.postsById, [created.id]: created },
+        postsById: { ...latest.postsById, [created.id]: created },
       },
       true,
     );
@@ -511,21 +713,23 @@ function createDataStore(): DataStore {
     return created;
   }
 
-  async function updatePost(id: string, input: PostInput): Promise<Post> {
-    const updated = await apiUpdatePost(id, input);
+  async function updatePost(projectId: string, id: string, input: PostInput): Promise<Post> {
+    const updated = await apiUpdatePost(projectId, id, input);
     const summary = toSummary(updated);
-    const exists = state.posts.some((p) => p.id === id);
+    const latest = getProjectSlice(projectId);
+    const exists = latest.posts.some((p) => p.id === id);
     const nextPosts = exists
-      ? state.posts.map((p) => (p.id === id ? summary : p))
-      : [summary, ...state.posts];
+      ? latest.posts.map((p) => (p.id === id ? summary : p))
+      : [summary, ...latest.posts];
 
     const now = Date.now();
     postCachedAt.set(id, now);
     writeCachedPostToStorage(updated, now);
-    emit(
+    emitSlice(
+      projectId,
       {
         posts: nextPosts,
-        postsById: { ...state.postsById, [id]: updated },
+        postsById: { ...latest.postsById, [id]: updated },
       },
       true,
     );
@@ -534,14 +738,16 @@ function createDataStore(): DataStore {
   }
 
   async function reorderPosts(
+    projectId: string,
     draggedId: string,
     targetId: string,
     placement: 'before' | 'after',
   ): Promise<void> {
     if (!draggedId || !targetId || draggedId === targetId) return;
 
-    const prevPosts = state.posts;
-    const prevById = state.postsById;
+    const slice = getProjectSlice(projectId);
+    const prevPosts = slice.posts;
+    const prevById = slice.postsById;
 
     const dragged = prevPosts.find((p) => p.id === draggedId);
     if (!dragged) return;
@@ -573,138 +779,169 @@ function createDataStore(): DataStore {
       }
     }
 
-    emit({ posts: nextPosts, postsById: nextById }, true);
+    emitSlice(projectId, { posts: nextPosts, postsById: nextById }, true);
 
     try {
-      await apiUpdatePostPositions(changed);
+      await apiUpdatePostPositions(projectId, changed);
     } catch (err) {
       for (const { id } of changed) {
         if (prevById[id]) writeCachedPostToStorage(prevById[id]);
       }
-      emit({ posts: prevPosts, postsById: prevById }, true);
+      emitSlice(projectId, { posts: prevPosts, postsById: prevById }, true);
       throw err;
     }
   }
 
-  async function movePost(id: string, directory: string): Promise<void> {
+  async function movePost(projectId: string, id: string, directory: string): Promise<void> {
     const targetDir = normalizeDirectoryName(directory);
-    const prevPosts = state.posts;
-    const prevById = state.postsById;
+    const slice = getProjectSlice(projectId);
+    const prevPosts = slice.posts;
+    const prevById = slice.postsById;
 
-    const nextPosts = state.posts.map((p) =>
+    const nextPosts = slice.posts.map((p) =>
       p.id === id ? { ...p, directory: targetDir } : p,
     );
-    const cached = state.postsById[id];
+    const cached = slice.postsById[id];
     const nextById = cached
-      ? { ...state.postsById, [id]: { ...cached, directory: targetDir } }
-      : state.postsById;
+      ? { ...slice.postsById, [id]: { ...cached, directory: targetDir } }
+      : slice.postsById;
     if (nextById[id]) {
       writeCachedPostToStorage(nextById[id]);
     }
 
-    emit({ posts: nextPosts, postsById: nextById }, true);
+    emitSlice(projectId, { posts: nextPosts, postsById: nextById }, true);
 
     try {
-      await apiUpdatePostDirectory(id, targetDir);
+      await apiUpdatePostDirectory(projectId, id, targetDir);
     } catch (err) {
       if (prevById[id]) writeCachedPostToStorage(prevById[id]);
-      emit({ posts: prevPosts, postsById: prevById }, true);
+      emitSlice(projectId, { posts: prevPosts, postsById: prevById }, true);
       throw err;
     }
   }
 
-  async function deletePost(id: string): Promise<void> {
-    await apiDeletePost(id);
-    const nextById = { ...state.postsById };
+  async function deletePost(projectId: string, id: string): Promise<void> {
+    await apiDeletePost(projectId, id);
+    const slice = getProjectSlice(projectId);
+    const nextById = { ...slice.postsById };
     delete nextById[id];
     postCachedAt.delete(id);
     removeCachedPostFromStorage(id);
 
-    emit(
+    emitSlice(
+      projectId,
       {
-        posts: state.posts.filter((p) => p.id !== id),
+        posts: slice.posts.filter((p) => p.id !== id),
         postsById: nextById,
       },
       true,
     );
   }
 
-  async function addDirectory(name: string): Promise<string[]> {
+  async function addDirectory(projectId: string, name: string): Promise<string[]> {
+    const slice = getProjectSlice(projectId);
     const cleaned = normalizeDirectoryName(name);
-    if (!cleaned) return state.settings.directories;
-    const nextDirs = normalizeDirectoryList([...state.settings.directories, cleaned]);
-    emit({
-      settings: { ...state.settings, directories: nextDirs },
+    if (!cleaned) return slice.settings.directories;
+    const nextDirs = normalizeDirectoryList([...slice.settings.directories, cleaned]);
+    emitSlice(projectId, {
+      settings: { ...slice.settings, directories: nextDirs },
     });
-    const saved = await apiSaveDirectories(nextDirs);
-    emit({
-      settings: { ...state.settings, directories: saved },
-    });
+    const saved = await apiSaveDirectories(projectId, nextDirs);
+    const latest = getProjectSlice(projectId);
+    emitSlice(
+      projectId,
+      {
+        settings: { ...latest.settings, directories: saved },
+      },
+      true,
+    );
     return saved;
   }
 
-  async function renameDirectory(oldName: string, newName: string): Promise<string[]> {
+  async function renameDirectory(
+    projectId: string,
+    oldName: string,
+    newName: string,
+  ): Promise<string[]> {
+    const slice = getProjectSlice(projectId);
     const from = normalizeDirectoryName(oldName);
     const to = normalizeDirectoryName(newName);
-    if (!from || !to || from === to) return state.settings.directories;
+    if (!from || !to || from === to) return slice.settings.directories;
 
     const nextDirs = normalizeDirectoryList([
-      ...state.settings.directories.filter((d) => d !== from),
+      ...slice.settings.directories.filter((d) => d !== from),
       to,
     ]);
-    const nextPosts = state.posts.map((p) =>
+    const nextPosts = slice.posts.map((p) =>
       p.directory === from ? { ...p, directory: to } : p,
     );
     const nextById: Record<string, Post> = {};
-    for (const [k, v] of Object.entries(state.postsById)) {
+    for (const [k, v] of Object.entries(slice.postsById)) {
       nextById[k] = v.directory === from ? { ...v, directory: to } : v;
     }
 
-    emit({
-      settings: { ...state.settings, directories: nextDirs },
-      posts: nextPosts,
-      postsById: nextById,
-    });
+    emitSlice(
+      projectId,
+      {
+        settings: { ...slice.settings, directories: nextDirs },
+        posts: nextPosts,
+        postsById: nextById,
+      },
+      true,
+    );
 
-    await Promise.all([apiRenamePostsDirectory(from, to), apiSaveDirectories(nextDirs)]);
+    await Promise.all([
+      apiRenamePostsDirectory(projectId, from, to),
+      apiSaveDirectories(projectId, nextDirs),
+    ]);
     return nextDirs;
   }
 
-  async function deleteDirectory(name: string): Promise<string[]> {
+  async function deleteDirectory(projectId: string, name: string): Promise<string[]> {
+    const slice = getProjectSlice(projectId);
     const target = normalizeDirectoryName(name);
-    if (!target) return state.settings.directories;
+    if (!target) return slice.settings.directories;
 
-    const nextDirs = state.settings.directories.filter((d) => d !== target);
-    const nextPosts = state.posts.map((p) =>
+    const nextDirs = slice.settings.directories.filter((d) => d !== target);
+    const nextPosts = slice.posts.map((p) =>
       p.directory === target ? { ...p, directory: '' } : p,
     );
     const nextById: Record<string, Post> = {};
-    for (const [k, v] of Object.entries(state.postsById)) {
+    for (const [k, v] of Object.entries(slice.postsById)) {
       nextById[k] = v.directory === target ? { ...v, directory: '' } : v;
     }
 
-    emit({
-      settings: { ...state.settings, directories: nextDirs },
-      posts: nextPosts,
-      postsById: nextById,
-    });
+    emitSlice(
+      projectId,
+      {
+        settings: { ...slice.settings, directories: nextDirs },
+        posts: nextPosts,
+        postsById: nextById,
+      },
+      true,
+    );
 
-    await Promise.all([apiRenamePostsDirectory(target, ''), apiSaveDirectories(nextDirs)]);
+    await Promise.all([
+      apiRenamePostsDirectory(projectId, target, ''),
+      apiSaveDirectories(projectId, nextDirs),
+    ]);
     return nextDirs;
   }
 
-  async function loadImages(force = false): Promise<StorageImage[]> {
-    if (!force && state.imagesLoaded) {
-      return state.images;
+  async function loadImages(projectId: string, force = false): Promise<StorageImage[]> {
+    const slice = getProjectSlice(projectId);
+    if (!force && slice.imagesLoaded) {
+      return slice.images;
     }
-    if (imagesInFlight) {
-      return imagesInFlight;
+    const existing = imagesInFlight.get(projectId);
+    if (existing) {
+      return existing;
     }
 
-    emit({ imagesLoading: true, imagesError: null });
-    imagesInFlight = apiListImages()
+    emitSlice(projectId, { imagesLoading: true, imagesError: null });
+    const promise = apiListImages(projectId)
       .then((rows) => {
-        emit({
+        emitSlice(projectId, {
           images: rows,
           imagesLoaded: true,
           imagesLoading: false,
@@ -713,45 +950,49 @@ function createDataStore(): DataStore {
         return rows;
       })
       .catch((err) => {
-        emit({
+        emitSlice(projectId, {
           imagesLoading: false,
           imagesError: err instanceof Error ? err.message : 'Failed to load images.',
         });
         throw err;
       })
       .finally(() => {
-        imagesInFlight = null;
+        imagesInFlight.delete(projectId);
       });
 
-    return imagesInFlight;
+    imagesInFlight.set(projectId, promise);
+    return promise;
   }
 
-  async function uploadImage(file: File): Promise<StorageImage> {
-    const uploaded = await apiUploadImageWithMeta(file);
-    emit({
-      images: [uploaded, ...state.images.filter((img) => img.path !== uploaded.path)],
+  async function uploadImage(projectId: string, file: File): Promise<StorageImage> {
+    const uploaded = await apiUploadImageWithMeta(projectId, file);
+    const slice = getProjectSlice(projectId);
+    emitSlice(projectId, {
+      images: [uploaded, ...slice.images.filter((img) => img.path !== uploaded.path)],
     });
     return uploaded;
   }
 
-  async function deleteImage(path: string): Promise<void> {
+  async function deleteImage(projectId: string, path: string): Promise<void> {
     await apiDeleteImage(path);
-    emit({
-      images: state.images.filter((img) => img.path !== path),
+    const slice = getProjectSlice(projectId);
+    emitSlice(projectId, {
+      images: slice.images.filter((img) => img.path !== path),
     });
   }
 
-  function seedPost(post: Post) {
-    if (!post?.id) return;
+  function seedPost(projectId: string, post: Post) {
+    if (!projectId || !post?.id) return;
     const now = Date.now();
     postCachedAt.set(post.id, now);
     writeCachedPostToStorage(post, now);
-    const existing = state.postsById[post.id];
+    const slice = getProjectSlice(projectId);
+    const existing = slice.postsById[post.id];
     if (existing && existing.updated_at === post.updated_at && existing.content === post.content) {
       return;
     }
-    emit({
-      postsById: { ...state.postsById, [post.id]: post },
+    emitSlice(projectId, {
+      postsById: { ...slice.postsById, [post.id]: post },
     });
   }
 
@@ -762,15 +1003,16 @@ function createDataStore(): DataStore {
   }
 
   function clear() {
-    settingsInFlight = null;
-    publicInfoLoaded = false;
-    publicInfoInFlight = null;
-    postsInFlight = null;
-    imagesInFlight = null;
+    projectsInFlight = null;
+    settingsInFlight.clear();
+    publicInfoLoaded.clear();
+    publicInfoInFlight.clear();
+    postsInFlight.clear();
+    imagesInFlight.clear();
     postByIdInFlight.clear();
     postCachedAt.clear();
     clearPersistedCache();
-    emit({ ...INITIAL_STATE, postsById: {} });
+    emit({ ...INITIAL_STATE, byProject: {} });
   }
 
   return {
@@ -779,6 +1021,11 @@ function createDataStore(): DataStore {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    getProjectSlice,
+    loadProjects,
+    createProject,
+    updateProject,
+    deleteProject,
     loadSettings,
     loadPublicSiteInfo,
     updateSettings,
@@ -807,12 +1054,21 @@ export function getDataStore(): DataStore {
     return {
       getState: () => INITIAL_STATE,
       subscribe: () => () => {},
+      getProjectSlice: () => EMPTY_PROJECT_SLICE,
+      loadProjects: async () => [],
+      createProject: async () => {
+        throw new Error('Client only');
+      },
+      updateProject: async () => {
+        throw new Error('Client only');
+      },
+      deleteProject: async () => {},
       loadSettings: async () => DEFAULT_SETTINGS,
       loadPublicSiteInfo: async () => ({
         site_title: DEFAULT_SETTINGS.site_title,
         site_intro: '',
       }),
-      updateSettings: async (next) => next,
+      updateSettings: async (_projectId, next) => next,
       setEditorViewMode: () => {},
       loadPosts: async () => [],
       getCachedPost: () => null,
@@ -839,16 +1095,16 @@ export function getDataStore(): DataStore {
     };
   }
 
-  if (!globalThis.__CONTUNTY_DATA_STORE__) {
-    globalThis.__CONTUNTY_DATA_STORE__ = createDataStore();
+  if (!globalThis.__CONTUNTY_DATA_STORE_V2__) {
+    globalThis.__CONTUNTY_DATA_STORE_V2__ = createDataStore();
   }
 
-  return globalThis.__CONTUNTY_DATA_STORE__;
+  return globalThis.__CONTUNTY_DATA_STORE_V2__;
 }
 
 export function clearDataStore(): void {
-  if (typeof window !== 'undefined' && globalThis.__CONTUNTY_DATA_STORE__) {
-    globalThis.__CONTUNTY_DATA_STORE__.clear();
+  if (typeof window !== 'undefined' && globalThis.__CONTUNTY_DATA_STORE_V2__) {
+    globalThis.__CONTUNTY_DATA_STORE_V2__.clear();
   }
 }
 
@@ -857,87 +1113,152 @@ export function useDataStore(): DataStoreState {
   return useSyncExternalStore(store.subscribe, store.getState, () => INITIAL_STATE);
 }
 
-/**
- * Returns cached settings immediately and fetches from Supabase only once per session.
- */
-export function useSettings(enabled = true) {
+export function useProjects(isApproved: boolean) {
   const state = useDataStore();
+  const desiredScope = isApproved ? 'approved' : 'public';
 
   useEffect(() => {
-    if (enabled && !state.settingsLoaded) {
+    if (!state.projectsLoaded || state.projectsScope !== desiredScope) {
       void getDataStore()
-        .loadSettings()
-        .catch(() => {});
-    } else if (!enabled && !state.settingsLoaded) {
-      void getDataStore()
-        .loadPublicSiteInfo()
+        .loadProjects(isApproved)
         .catch(() => {});
     }
-  }, [enabled, state.settingsLoaded]);
+  }, [isApproved, desiredScope, state.projectsLoaded, state.projectsScope]);
+
+  const hasCached = state.projects.length > 0;
 
   return {
-    settings: state.settings,
-    loaded: state.settingsLoaded,
-    loading: enabled && state.settingsLoading && !state.settingsLoaded,
-    save: (next: AppSettings) => getDataStore().updateSettings(next),
-    refresh: () => getDataStore().loadSettings(true),
+    projects: state.projects,
+    loaded: state.projectsLoaded || hasCached,
+    loading: !state.projectsLoaded && !hasCached && state.projectsLoading,
+    refreshing: (state.projectsLoaded || hasCached) && state.projectsLoading,
+    error: state.projectsError,
+    refresh: () => getDataStore().loadProjects(isApproved, true),
+    create: (input: ProjectInput) => getDataStore().createProject(input),
+    update: (id: string, input: Partial<ProjectInput>) =>
+      getDataStore().updateProject(id, input),
+    remove: (id: string) => getDataStore().deleteProject(id),
   };
 }
 
-/**
- * Returns cached posts list immediately and fetches from Supabase only on first load
- * (or explicit refresh). Create / update / delete mutate the cache in place.
- */
-export function usePosts() {
-  const state = useDataStore();
-
-  useEffect(() => {
-    if (!state.postsLoaded) {
-      void getDataStore()
-        .loadPosts()
-        .catch(() => {});
-    }
-  }, [state.postsLoaded]);
-
-  const hasCachedPosts = state.posts.length > 0;
+export function useProjectBySlug(slug: string | undefined, isApproved: boolean) {
+  const { projects, loaded, loading, error, refresh } = useProjects(isApproved);
+  const project = slug ? projects.find((p) => p.slug === slug) ?? null : null;
+  const notFound = Boolean(slug && loaded && !loading && !project);
 
   return {
-    posts: state.posts,
-    loaded: state.postsLoaded || hasCachedPosts,
-    loading: !state.postsLoaded && !hasCachedPosts && state.postsLoading,
-    refreshing: (state.postsLoaded || hasCachedPosts) && state.postsLoading,
-    error: state.postsError,
-    refresh: () => getDataStore().loadPosts(true),
-    move: (id: string, directory: string) => getDataStore().movePost(id, directory),
+    project,
+    projects,
+    loaded,
+    loading: !project && (loading || !loaded),
+    notFound,
+    error,
+    refresh,
+  };
+}
+
+export function useSettings(
+  projectId: string | undefined,
+  enabled = true,
+  projectSlug?: string,
+) {
+  const state = useDataStore();
+  const slice = projectId ? state.byProject[projectId] ?? EMPTY_PROJECT_SLICE : EMPTY_PROJECT_SLICE;
+
+  useEffect(() => {
+    if (!projectId) return;
+    if (enabled && !slice.settingsLoaded) {
+      void getDataStore()
+        .loadSettings(projectId)
+        .catch(() => {});
+    } else if (!enabled && !slice.settingsLoaded) {
+      void getDataStore()
+        .loadPublicSiteInfo(projectId, projectSlug)
+        .catch(() => {});
+    }
+  }, [projectId, projectSlug, enabled, slice.settingsLoaded]);
+
+  return {
+    settings: slice.settings,
+    loaded: slice.settingsLoaded,
+    loading: Boolean(projectId && enabled && slice.settingsLoading && !slice.settingsLoaded),
+    save: (next: AppSettings) => {
+      if (!projectId) return Promise.resolve(next);
+      return getDataStore().updateSettings(projectId, next);
+    },
+    refresh: () => {
+      if (!projectId) return Promise.resolve(DEFAULT_SETTINGS);
+      return getDataStore().loadSettings(projectId, true);
+    },
+  };
+}
+
+export function usePosts(projectId: string | undefined) {
+  const state = useDataStore();
+  const slice = projectId ? state.byProject[projectId] ?? EMPTY_PROJECT_SLICE : EMPTY_PROJECT_SLICE;
+
+  useEffect(() => {
+    if (!projectId) return;
+    if (!slice.postsLoaded) {
+      void getDataStore()
+        .loadPosts(projectId)
+        .catch(() => {});
+    }
+  }, [projectId, slice.postsLoaded]);
+
+  const hasCachedPosts = slice.posts.length > 0;
+
+  return {
+    posts: slice.posts,
+    loaded: slice.postsLoaded || hasCachedPosts,
+    loading: Boolean(projectId && !slice.postsLoaded && !hasCachedPosts && slice.postsLoading),
+    refreshing: Boolean(projectId && (slice.postsLoaded || hasCachedPosts) && slice.postsLoading),
+    error: slice.postsError,
+    refresh: () => (projectId ? getDataStore().loadPosts(projectId, true) : Promise.resolve([])),
+    move: (id: string, directory: string) =>
+      projectId ? getDataStore().movePost(projectId, id, directory) : Promise.resolve(),
     reorder: (draggedId: string, targetId: string, placement: 'before' | 'after') =>
-      getDataStore().reorderPosts(draggedId, targetId, placement),
-    remove: (id: string) => getDataStore().deletePost(id),
-    addDirectory: (name: string) => getDataStore().addDirectory(name),
+      projectId
+        ? getDataStore().reorderPosts(projectId, draggedId, targetId, placement)
+        : Promise.resolve(),
+    remove: (id: string) =>
+      projectId ? getDataStore().deletePost(projectId, id) : Promise.resolve(),
+    addDirectory: (name: string) =>
+      projectId ? getDataStore().addDirectory(projectId, name) : Promise.resolve([]),
     renameDirectory: (oldName: string, newName: string) =>
-      getDataStore().renameDirectory(oldName, newName),
-    deleteDirectory: (name: string) => getDataStore().deleteDirectory(name),
+      projectId
+        ? getDataStore().renameDirectory(projectId, oldName, newName)
+        : Promise.resolve([]),
+    deleteDirectory: (name: string) =>
+      projectId ? getDataStore().deleteDirectory(projectId, name) : Promise.resolve([]),
   };
 }
 
-export function useImages() {
+export function useImages(projectId: string | undefined) {
   const state = useDataStore();
+  const slice = projectId ? state.byProject[projectId] ?? EMPTY_PROJECT_SLICE : EMPTY_PROJECT_SLICE;
 
   useEffect(() => {
-    if (!state.imagesLoaded) {
+    if (!projectId) return;
+    if (!slice.imagesLoaded) {
       void getDataStore()
-        .loadImages()
+        .loadImages(projectId)
         .catch(() => {});
     }
-  }, [state.imagesLoaded]);
+  }, [projectId, slice.imagesLoaded]);
 
   return {
-    images: state.images,
-    loaded: state.imagesLoaded,
-    loading: !state.imagesLoaded && state.imagesLoading,
-    refreshing: state.imagesLoaded && state.imagesLoading,
-    error: state.imagesError,
-    refresh: () => getDataStore().loadImages(true),
-    upload: (file: File) => getDataStore().uploadImage(file),
-    remove: (path: string) => getDataStore().deleteImage(path),
+    images: slice.images,
+    loaded: slice.imagesLoaded,
+    loading: Boolean(projectId && !slice.imagesLoaded && slice.imagesLoading),
+    refreshing: Boolean(projectId && slice.imagesLoaded && slice.imagesLoading),
+    error: slice.imagesError,
+    refresh: () => (projectId ? getDataStore().loadImages(projectId, true) : Promise.resolve([])),
+    upload: (file: File) => {
+      if (!projectId) return Promise.reject(new Error('No active project.'));
+      return getDataStore().uploadImage(projectId, file);
+    },
+    remove: (path: string) =>
+      projectId ? getDataStore().deleteImage(projectId, path) : Promise.resolve(),
   };
 }

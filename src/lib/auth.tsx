@@ -1,4 +1,4 @@
-import React, { useEffect, useSyncExternalStore } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { useRouter } from '$sendary-router';
 import { getMyMember } from './api';
@@ -26,6 +26,7 @@ interface AuthStore {
   getState: () => AuthState;
   subscribe: (listener: () => void) => () => void;
   ensureInitialized: () => void;
+  checkProjectGuestAccess: (projectSlug: string) => Promise<boolean>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (email: string, password: string) => Promise<SignUpResult>;
   refreshMember: () => Promise<Member | null>;
@@ -123,13 +124,17 @@ function createAuthStore(): AuthStore {
     }
   }
 
-  async function checkGuestAccess(): Promise<boolean> {
+  async function checkGuestAccess(projectSlug?: string): Promise<boolean> {
     try {
       const supabase = getSupabaseClient();
-      const { data, error } = await supabase.rpc('is_guest_cms_enabled');
+      const { data, error } = await supabase.rpc('is_guest_cms_enabled', {
+        target_project_slug: projectSlug ?? null,
+      });
       if (error) return false;
       const allowed = data === true;
-      writeCachedGuestAccess(allowed);
+      if (!projectSlug) {
+        writeCachedGuestAccess(allowed);
+      }
       return allowed;
     } catch {
       return false;
@@ -173,10 +178,7 @@ function createAuthStore(): AuthStore {
         const approved = member?.status === 'approved';
         if (approved && !wasApproved) {
           void getDataStore()
-            .loadPosts(true)
-            .catch(() => {});
-          void getDataStore()
-            .loadSettings(true)
+            .loadProjects(true, true)
             .catch(() => {});
         }
         emit({
@@ -187,20 +189,14 @@ function createAuthStore(): AuthStore {
       });
     });
 
-    // If guest mode was already known-enabled, start revalidating posts/info immediately
     if (cachedGuestAccess) {
       void getDataStore()
-        .loadPosts()
-        .catch(() => {});
-      void getDataStore()
-        .loadPublicSiteInfo()
+        .loadProjects(false)
         .catch(() => {});
     }
 
     void (async () => {
       try {
-        // Start guest-access check in background, but don't block signed-in users on it:
-        // getSession() resolves locally from storage in ~1ms.
         const guestPromise = checkGuestAccess();
         const sessionRes = await supabase.auth.getSession();
 
@@ -211,12 +207,8 @@ function createAuthStore(): AuthStore {
         );
 
         if (existingSession) {
-          // Kick off posts & settings alongside member check (Supabase RLS enforces access)
           void getDataStore()
-            .loadPosts(cachedGuestAccess)
-            .catch(() => {});
-          void getDataStore()
-            .loadSettings(cachedGuestAccess)
+            .loadProjects(true, cachedGuestAccess)
             .catch(() => {});
 
           const member = await fetchMemberSafe(existingSession.user.id);
@@ -237,10 +229,7 @@ function createAuthStore(): AuthStore {
           const guestAllowed = await guestPromise;
           if (guestAllowed) {
             void getDataStore()
-              .loadPosts(true)
-              .catch(() => {});
-            void getDataStore()
-              .loadPublicSiteInfo()
+              .loadProjects(false, true)
               .catch(() => {});
           } else {
             clearDataStore();
@@ -260,13 +249,9 @@ function createAuthStore(): AuthStore {
         const guestAllowed = await guestPromise;
         if (guestAllowed) {
           void getDataStore()
-            .loadPosts()
-            .catch(() => {});
-          void getDataStore()
-            .loadPublicSiteInfo()
+            .loadProjects(false)
             .catch(() => {});
         } else if (cachedGuestAccess) {
-          // Guest access was turned off on the server — wipe stale cache
           clearDataStore();
         }
 
@@ -315,12 +300,8 @@ function createAuthStore(): AuthStore {
     });
 
     if (approved) {
-      // Force-sync posts (including drafts) and full settings so guest cache is replaced
       void getDataStore()
-        .loadPosts(true)
-        .catch(() => {});
-      void getDataStore()
-        .loadSettings(true)
+        .loadProjects(true, true)
         .catch(() => {});
     }
     return { error: null };
@@ -359,10 +340,7 @@ function createAuthStore(): AuthStore {
 
       if (approved) {
         void getDataStore()
-          .loadPosts(true)
-          .catch(() => {});
-        void getDataStore()
-          .loadSettings(true)
+          .loadProjects(true, true)
           .catch(() => {});
       }
 
@@ -393,10 +371,7 @@ function createAuthStore(): AuthStore {
 
     if (approved) {
       void getDataStore()
-        .loadPosts(true)
-        .catch(() => {});
-      void getDataStore()
-        .loadSettings(true)
+        .loadProjects(true, true)
         .catch(() => {});
     }
 
@@ -426,6 +401,7 @@ function createAuthStore(): AuthStore {
       return () => listeners.delete(listener);
     },
     ensureInitialized,
+    checkProjectGuestAccess: (projectSlug: string) => checkGuestAccess(projectSlug),
     signIn,
     signUp,
     refreshMember,
@@ -439,6 +415,7 @@ function getAuthStore(): AuthStore {
       getState: () => SERVER_SNAPSHOT,
       subscribe: () => () => {},
       ensureInitialized: () => {},
+      checkProjectGuestAccess: async () => false,
       signIn: async () => ({ error: 'Auth is only available in the browser.' }),
       signUp: async () => ({ error: 'Auth is only available in the browser.' }),
       refreshMember: async () => null,
@@ -491,6 +468,7 @@ export function useAuth() {
     isPending,
     isRejected,
     isGuest: !isApproved && snapshot.guestAccess,
+    checkProjectGuestAccess: store.checkProjectGuestAccess,
     signIn: store.signIn,
     signUp: store.signUp,
     refreshMember: store.refreshMember,
@@ -500,33 +478,71 @@ export function useAuth() {
 
 export function RequireAuth({
   allowGuest = false,
+  projectSlug,
   initialAuth,
   fallback,
   children,
 }: {
   allowGuest?: boolean;
+  projectSlug?: string;
   initialAuth?: ServerAuthState;
   fallback?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { isApproved, guestAccess, loading, configured } = useAuth();
+  const { isApproved, guestAccess, loading, configured, checkProjectGuestAccess } = useAuth();
   const router = useRouter();
+  const [projectGuestState, setProjectGuestState] = useState<{
+    slug: string | null;
+    allowed: boolean;
+    checking: boolean;
+  }>({
+    slug: null,
+    allowed: false,
+    checking: false,
+  });
+
+  const needsProjectGuestCheck = Boolean(
+    allowGuest && projectSlug && !loading && !isApproved && configured,
+  );
+
+  useEffect(() => {
+    if (!needsProjectGuestCheck || !projectSlug) return;
+    let active = true;
+    setProjectGuestState({ slug: projectSlug, allowed: false, checking: true });
+    void checkProjectGuestAccess(projectSlug).then((allowed) => {
+      if (!active) return;
+      setProjectGuestState({ slug: projectSlug, allowed, checking: false });
+    });
+    return () => {
+      active = false;
+    };
+  }, [needsProjectGuestCheck, projectSlug, checkProjectGuestAccess]);
+
+  const projectGuestResolved =
+    !projectSlug || projectGuestState.slug === projectSlug;
+  const effectiveGuestAllowed = projectSlug
+    ? projectGuestResolved && projectGuestState.allowed
+    : guestAccess;
+
+  const checkingProjectGuest = Boolean(
+    needsProjectGuestCheck && (!projectGuestResolved || projectGuestState.checking),
+  );
+
   const serverAllowed = Boolean(
     initialAuth && (initialAuth.isAuthenticated || (allowGuest && initialAuth.guestAccess)),
   );
-  const clientAllowed = isApproved || (allowGuest && guestAccess);
-  const allowed = loading ? serverAllowed || clientAllowed : clientAllowed;
+  const clientAllowed = isApproved || (allowGuest && effectiveGuestAllowed);
+  const isBusy = loading || checkingProjectGuest;
+  const allowed = isBusy ? serverAllowed || clientAllowed : clientAllowed;
 
   useEffect(() => {
-    if (loading) return;
+    if (isBusy) return;
     if (!configured || !clientAllowed) {
       void router.replace('/login');
     }
-  }, [loading, configured, clientAllowed, router]);
+  }, [isBusy, configured, clientAllowed, router]);
 
-  // If guest access is already cached as allowed (or session exists), render immediately
-  // without blocking on background revalidation.
-  if (!allowed && loading) {
+  if (!allowed && isBusy) {
     if (fallback) {
       return <>{fallback}</>;
     }

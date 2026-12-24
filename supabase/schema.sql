@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Contunty — Supabase PostgreSQL Schema & Row-Level Security (RLS)
--- Run this script in the Supabase SQL Editor.
+-- Multi-project schema. Run this script in the Supabase SQL Editor.
 -- ============================================================================
 
 -- 1. Helper trigger function for updated_at (SECURITY INVOKER + fixed search_path)
@@ -16,10 +16,30 @@ begin
 end;
 $$;
 
--- 2. Posts table
-create table if not exists public.posts (
+-- 2. Projects table
+create table if not exists public.projects (
   id uuid primary key default gen_random_uuid(),
   slug text not null unique,
+  name text not null,
+  description text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists projects_created_at_idx
+  on public.projects (created_at asc);
+
+drop trigger if exists set_projects_updated_at on public.projects;
+create trigger set_projects_updated_at
+  before update on public.projects
+  for each row
+  execute function public.handle_updated_at();
+
+-- 3. Posts table (scoped per project)
+create table if not exists public.posts (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects (id) on delete cascade,
+  slug text not null,
   title text not null,
   content text not null default '',
   directory text not null default '',
@@ -27,10 +47,14 @@ create table if not exists public.posts (
   metadata jsonb not null default '{}'::jsonb,
   is_published boolean not null default false,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint posts_project_slug_key unique (project_id, slug)
 );
 
 -- Safe migrations if posts table already existed
+alter table public.posts
+  add column if not exists project_id uuid references public.projects (id) on delete cascade;
+
 alter table public.posts
   add column if not exists metadata jsonb not null default '{}'::jsonb;
 
@@ -43,11 +67,11 @@ alter table public.posts
 create index if not exists posts_updated_at_idx
   on public.posts (updated_at desc);
 
-create index if not exists posts_position_idx
-  on public.posts (position asc, updated_at desc);
+create index if not exists posts_project_position_idx
+  on public.posts (project_id, position asc, updated_at desc);
 
-create index if not exists posts_directory_idx
-  on public.posts (directory);
+create index if not exists posts_project_directory_idx
+  on public.posts (project_id, directory);
 
 drop trigger if exists set_posts_updated_at on public.posts;
 create trigger set_posts_updated_at
@@ -55,11 +79,13 @@ create trigger set_posts_updated_at
   for each row
   execute function public.handle_updated_at();
 
--- 3. Settings table
+-- 4. Settings table (scoped per project)
 create table if not exists public.settings (
-  key text primary key,
+  project_id uuid not null references public.projects (id) on delete cascade,
+  key text not null,
   value text not null default '',
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  primary key (project_id, key)
 );
 
 drop trigger if exists set_settings_updated_at on public.settings;
@@ -68,18 +94,34 @@ create trigger set_settings_updated_at
   for each row
   execute function public.handle_updated_at();
 
--- Seed default settings
-insert into public.settings (key, value)
-values
-  ('title_template', '[{date}] Untitled - {random}'),
-  ('public_drafts_enabled', 'false'),
-  ('guest_cms_access', 'false')
-on conflict (key) do nothing;
+-- Seed default project if empty and default settings
+do $$
+declare
+  default_project_id uuid;
+begin
+  select id into default_project_id
+  from public.projects
+  order by created_at asc
+  limit 1;
 
--- Private helper (non-exposed schema) to check whether drafts are visible to guests (anon)
+  if default_project_id is null then
+    insert into public.projects (slug, name, description)
+    values ('default', 'Default', '')
+    returning id into default_project_id;
+  end if;
+
+  insert into public.settings (project_id, key, value)
+  values
+    (default_project_id, 'title_template', '[{date}] Untitled - {random}'),
+    (default_project_id, 'public_drafts_enabled', 'false'),
+    (default_project_id, 'guest_cms_access', 'false')
+  on conflict (project_id, key) do nothing;
+end $$;
+
+-- Private helper schema (non-exposed)
 create schema if not exists private;
 
--- 3b. Collaboration members table (admin-approved signup gate)
+-- 5. Collaboration members table (global admin-approved signup gate)
 create table if not exists public.members (
   user_id uuid primary key references auth.users (id) on delete cascade,
   email text not null,
@@ -224,9 +266,7 @@ as $$
     );
 $$;
 
-drop function if exists private.is_public_posts_enabled();
-
-create or replace function private.is_public_drafts_enabled()
+create or replace function private.is_public_drafts_enabled(target_project_id uuid)
 returns boolean
 language sql
 stable
@@ -234,7 +274,30 @@ security definer
 set search_path = ''
 as $$
   select coalesce(
-    (select value = 'true' from public.settings where key = 'public_drafts_enabled'),
+    (
+      select value = 'true'
+      from public.settings
+      where project_id = target_project_id
+        and key = 'public_drafts_enabled'
+    ),
+    false
+  );
+$$;
+
+create or replace function private.is_project_guest_enabled(target_project_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(
+    (
+      select value = 'true'
+      from public.settings
+      where project_id = target_project_id
+        and key = 'guest_cms_access'
+    ),
     false
   );
 $$;
@@ -243,54 +306,148 @@ revoke all on schema private from public;
 grant usage on schema private to anon, authenticated;
 revoke all on function private.is_approved_member() from public;
 revoke all on function private.is_admin() from public;
-revoke all on function private.is_public_drafts_enabled() from public;
+revoke all on function private.is_public_drafts_enabled(uuid) from public;
+revoke all on function private.is_project_guest_enabled(uuid) from public;
 grant execute on function private.is_approved_member() to authenticated;
 grant execute on function private.is_admin() to authenticated;
-grant execute on function private.is_public_drafts_enabled() to anon, authenticated;
+grant execute on function private.is_public_drafts_enabled(uuid) to anon, authenticated;
+grant execute on function private.is_project_guest_enabled(uuid) to anon, authenticated;
 
--- Public read-only RPC returning only whether guest read-only browsing on this CMS is enabled
-drop function if exists public.is_guest_drafts_visible();
-
-create or replace function public.is_guest_cms_enabled()
+-- Public read-only RPC returning whether guest read-only browsing is enabled
+-- (for a specific project slug, or for any project when target_project_slug is null)
+create or replace function public.is_guest_cms_enabled(target_project_slug text default null)
 returns boolean
 language sql
 stable
 security definer
 set search_path = ''
 as $$
-  select coalesce(
-    (select value = 'true' from public.settings where key = 'guest_cms_access'),
-    false
-  );
+  select case
+    when target_project_slug is null or trim(target_project_slug) = '' then
+      exists (
+        select 1
+        from public.settings s
+        join public.projects p on p.id = s.project_id
+        where s.key = 'guest_cms_access'
+          and s.value = 'true'
+      )
+    else
+      exists (
+        select 1
+        from public.settings s
+        join public.projects p on p.id = s.project_id
+        where p.slug = trim(target_project_slug)
+          and s.key = 'guest_cms_access'
+          and s.value = 'true'
+      )
+  end;
 $$;
 
-grant execute on function public.is_guest_cms_enabled() to anon, authenticated;
+grant execute on function public.is_guest_cms_enabled(text) to anon, authenticated;
 
--- Public read-only RPC returning only non-sensitive blog title & intro for guest view
-create or replace function public.get_public_site_info()
+-- Public read-only RPC returning non-sensitive blog title & intro for a project
+create or replace function public.get_public_site_info(target_project_slug text default null)
 returns jsonb
 language sql
 stable
 security definer
 set search_path = ''
 as $$
-  select jsonb_build_object(
-    'site_title',
-    coalesce((select value from public.settings where key = 'site_title'), 'contunty'),
-    'site_intro',
-    coalesce((select value from public.settings where key = 'site_intro'), '')
+  with target_project as (
+    select id, slug, name, description
+    from public.projects
+    where (
+      target_project_slug is not null
+      and trim(target_project_slug) <> ''
+      and slug = trim(target_project_slug)
+    )
+    or (
+      target_project_slug is null or trim(target_project_slug) = ''
+    )
+    order by created_at asc
+    limit 1
+  )
+  select coalesce(
+    (
+      select jsonb_build_object(
+        'project_id', tp.id,
+        'project_slug', tp.slug,
+        'project_name', tp.name,
+        'site_title',
+        coalesce(
+          (select value from public.settings where project_id = tp.id and key = 'site_title'),
+          tp.name
+        ),
+        'site_intro',
+        coalesce(
+          (select value from public.settings where project_id = tp.id and key = 'site_intro'),
+          tp.description
+        )
+      )
+      from target_project tp
+    ),
+    jsonb_build_object('site_title', 'contunty', 'site_intro', '')
   );
 $$;
 
-grant execute on function public.get_public_site_info() to anon, authenticated;
+grant execute on function public.get_public_site_info(text) to anon, authenticated;
 
--- 4. Enable Row-Level Security (RLS)
+-- Public read-only RPC listing guest-accessible projects
+create or replace function public.list_public_projects()
+returns table (
+  id uuid,
+  slug text,
+  name text,
+  description text,
+  site_title text,
+  site_intro text,
+  created_at timestamptz,
+  updated_at timestamptz
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select
+    p.id,
+    p.slug,
+    p.name,
+    p.description,
+    coalesce(
+      (select s.value from public.settings s where s.project_id = p.id and s.key = 'site_title'),
+      p.name
+    ) as site_title,
+    coalesce(
+      (select s.value from public.settings s where s.project_id = p.id and s.key = 'site_intro'),
+      p.description
+    ) as site_intro,
+    p.created_at,
+    p.updated_at
+  from public.projects p
+  where exists (
+    select 1
+    from public.settings s
+    where s.project_id = p.id
+      and s.key = 'guest_cms_access'
+      and s.value = 'true'
+  )
+  order by p.created_at asc;
+$$;
+
+grant execute on function public.list_public_projects() to anon, authenticated;
+
+-- 6. Enable Row-Level Security (RLS)
+alter table public.projects enable row level security;
 alter table public.posts enable row level security;
 alter table public.settings enable row level security;
 alter table public.members enable row level security;
 
--- 5. Explicit Data API role grants
+-- 7. Explicit Data API role grants
 grant usage on schema public to anon, authenticated;
+
+grant select on table public.projects to anon;
+grant select, insert, update, delete on table public.projects to authenticated;
 
 grant select on table public.posts to anon;
 grant select, insert, update, delete on table public.posts to authenticated;
@@ -302,16 +459,51 @@ revoke all on table public.members from anon;
 revoke insert on table public.members from authenticated;
 grant select, update, delete on table public.members to authenticated;
 
--- 6. RLS Policies: posts
--- Guests (anon) can always read published posts; drafts are readable by anon only when
--- public_drafts_enabled = 'true'. Approved members (including admins) can read/write/delete.
+-- 8. RLS Policies: projects
+drop policy if exists "projects_select_anon" on public.projects;
+create policy "projects_select_anon"
+  on public.projects
+  for select
+  to anon
+  using ((select private.is_project_guest_enabled(id)));
+
+drop policy if exists "projects_select_authenticated" on public.projects;
+create policy "projects_select_authenticated"
+  on public.projects
+  for select
+  to authenticated
+  using ((select private.is_approved_member()));
+
+drop policy if exists "projects_insert_authenticated" on public.projects;
+create policy "projects_insert_authenticated"
+  on public.projects
+  for insert
+  to authenticated
+  with check ((select private.is_admin()));
+
+drop policy if exists "projects_update_authenticated" on public.projects;
+create policy "projects_update_authenticated"
+  on public.projects
+  for update
+  to authenticated
+  using ((select private.is_admin()))
+  with check ((select private.is_admin()));
+
+drop policy if exists "projects_delete_authenticated" on public.projects;
+create policy "projects_delete_authenticated"
+  on public.projects
+  for delete
+  to authenticated
+  using ((select private.is_admin()));
+
+-- 9. RLS Policies: posts
 drop policy if exists "posts_select_public" on public.posts;
 drop policy if exists "posts_select_anon" on public.posts;
 create policy "posts_select_anon"
   on public.posts
   for select
   to anon
-  using (is_published = true or (select private.is_public_drafts_enabled()));
+  using (is_published = true or (select private.is_public_drafts_enabled(project_id)));
 
 drop policy if exists "posts_select_authenticated" on public.posts;
 create policy "posts_select_authenticated"
@@ -342,8 +534,7 @@ create policy "posts_delete_authenticated"
   to authenticated
   using ((select private.is_approved_member()));
 
--- 7. RLS Policies: settings
--- Approved members can read settings; only approved admins can modify settings.
+-- 10. RLS Policies: settings
 drop policy if exists "settings_select_authenticated" on public.settings;
 create policy "settings_select_authenticated"
   on public.settings
@@ -373,8 +564,7 @@ create policy "settings_delete_authenticated"
   to authenticated
   using ((select private.is_admin()));
 
--- 7b. RLS Policies: members
--- Users can view their own membership status; only approved admins can view all and approve/manage members.
+-- 11. RLS Policies: members
 drop policy if exists "members_select_own_or_admin" on public.members;
 create policy "members_select_own_or_admin"
   on public.members
@@ -397,8 +587,7 @@ create policy "members_delete_admin"
   to authenticated
   using ((select private.is_admin()) and user_id <> (select auth.uid()));
 
--- 8. Storage bucket & RLS policies for drag-and-drop image uploads
--- Enforce 10 MB size limit and safe raster MIME types server-side (blocks SVG/HTML XSS uploads)
+-- 12. Storage bucket & RLS policies for drag-and-drop image uploads
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'images',

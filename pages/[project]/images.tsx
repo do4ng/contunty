@@ -1,10 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Head } from 'sendary/components';
-import { AppShell } from '../src/components/AppShell';
-import { RequireAuth } from '../src/lib/auth';
-import { useImages, useSettings } from '../src/lib/store';
-import { formatUpdatedAt } from '../src/lib/template';
-import type { StorageImage } from '../src/types/database';
+import { Head, Link } from 'sendary/components';
+import { useParams } from '$sendary-router';
+import { AppShell } from '../../src/components/AppShell';
+import { RequireAuth, useAuth } from '../../src/lib/auth';
+import { useImages, useProjectBySlug, useSettings } from '../../src/lib/store';
+import { formatUpdatedAt } from '../../src/lib/template';
+import type { StorageImage } from '../../src/types/database';
+
+export async function getServerSideProps() {
+  return { props: {} };
+}
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '—';
@@ -13,10 +18,16 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function ImagesContent() {
+function ImagesContent({ projectSlug }: { projectSlug: string }) {
+  const { isApproved } = useAuth();
+  const {
+    project,
+    loading: projectLoading,
+    notFound: projectNotFound,
+  } = useProjectBySlug(projectSlug, isApproved);
   const { images, loaded, loading, refreshing, error: loadError, refresh, upload, remove } =
-    useImages();
-  const { settings } = useSettings();
+    useImages(project?.id);
+  const { settings } = useSettings(project?.id, Boolean(project), projectSlug);
   const [actionError, setActionError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -124,15 +135,38 @@ function ImagesContent() {
     void handleFiles(event.dataTransfer.files);
   }
 
+  if (projectLoading && !project) {
+    return (
+      <AppShell>
+        <div className="empty-state">Loading project…</div>
+      </AppShell>
+    );
+  }
+
+  if (projectNotFound || !project) {
+    return (
+      <AppShell>
+        <div className="empty-state">
+          <p>Project not found.</p>
+          <Link href="/" className="btn">
+            Back to projects
+          </Link>
+        </div>
+      </AppShell>
+    );
+  }
+
   const showInitialLoading = !loaded && loading;
   const error = actionError || loadError;
+  const siteTitle =
+    settings.site_title !== 'contunty' ? settings.site_title : project.name;
 
   return (
     <>
       <Head>
-        <title>{`${settings.site_title} - contunty`}</title>
+        <title>{`${siteTitle} - contunty`}</title>
       </Head>
-      <AppShell siteTitle={settings.site_title}>
+      <AppShell siteTitle={siteTitle} project={project}>
       <div className="page-header">
         <div>
           <h1 className="page-title">Images</h1>
@@ -419,9 +453,13 @@ function ImagesContent() {
 }
 
 export default function ImagesPage() {
+  const params = useParams();
+  const rawProject = params?.project;
+  const projectSlug = Array.isArray(rawProject) ? rawProject[0] : (rawProject ?? '');
+
   return (
     <RequireAuth>
-      <ImagesContent />
+      <ImagesContent projectSlug={projectSlug} />
     </RequireAuth>
   );
 }

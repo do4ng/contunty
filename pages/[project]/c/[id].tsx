@@ -1,17 +1,29 @@
 import { useEffect, useState } from 'react';
 import { Head, Link } from 'sendary/components';
 import { useParams, useRouter } from '$sendary-router';
-import { AppShell } from '../../src/components/AppShell';
-import { ContentActions } from '../../src/components/ContentActions';
-import { MarkdownPreview } from '../../src/components/MarkdownPreview';
-import { PostEditor } from '../../src/components/PostEditor';
-import { ACCESS_TOKEN_COOKIE, RequireAuth, useAuth, type ServerAuthState } from '../../src/lib/auth';
-import { prehighlightMarkdownCodeBlocks } from '../../src/lib/shiki';
-import { getDataStore, useDataStore, useSettings } from '../../src/lib/store';
-import { formatUpdatedAt } from '../../src/lib/template';
-import type { Post, PostInput, PostMetadata } from '../../src/types/database';
+import { AppShell } from '../../../src/components/AppShell';
+import { ContentActions } from '../../../src/components/ContentActions';
+import { MarkdownPreview } from '../../../src/components/MarkdownPreview';
+import { PostEditor } from '../../../src/components/PostEditor';
+import {
+  ACCESS_TOKEN_COOKIE,
+  RequireAuth,
+  useAuth,
+  type ServerAuthState,
+} from '../../../src/lib/auth';
+import { prehighlightMarkdownCodeBlocks } from '../../../src/lib/shiki';
+import {
+  getDataStore,
+  useProjectBySlug,
+  useSettings,
+} from '../../../src/lib/store';
+import { formatUpdatedAt } from '../../../src/lib/template';
+import type { Post, PostInput, PostMetadata } from '../../../src/types/database';
 
 interface ServerSiteInfo {
+  project_id?: string;
+  project_slug?: string;
+  project_name?: string;
   site_title: string;
   site_intro: string;
 }
@@ -26,7 +38,7 @@ interface ContentServerProps {
 
 interface ContentPageProps {
   props?: ContentServerProps;
-  params?: { id?: string };
+  params?: { project?: string; id?: string };
 }
 
 const UUID_REGEX =
@@ -99,6 +111,7 @@ export async function getServerSideProps({
   headers?: Headers;
   isDataRequest?: boolean;
 }): Promise<ContentServerProps> {
+  const projectSlug = params?.project ?? '';
   const idOrSlug = params?.id ?? '';
   const fallback: ContentServerProps = {
     initialPost: null,
@@ -107,22 +120,13 @@ export async function getServerSideProps({
     serverChecked: false,
   };
 
-  // On client-side SPA navigations (/_sendary/data), return immediately without hitting
-  // Supabase from the server: the browser already has auth state and the local post cache.
   if (isDataRequest) return fallback;
-
-  if (!idOrSlug) return fallback;
+  if (!projectSlug || !idOrSlug) return fallback;
 
   const { url, key } = readServerEnv();
   if (!url || !key) return fallback;
 
   const baseUrl = url.replace(/\/+$/, '');
-  const column = UUID_REGEX.test(idOrSlug) ? 'id' : 'slug';
-  const select =
-    'id,slug,title,content,directory,position,metadata,is_published,created_at,updated_at';
-  const postUrl = `${baseUrl}/rest/v1/posts?select=${select}&${column}=eq.${encodeURIComponent(
-    idOrSlug,
-  )}&limit=1`;
   const siteInfoUrl = `${baseUrl}/rest/v1/rpc/get_public_site_info`;
   const guestRpcUrl = `${baseUrl}/rest/v1/rpc/is_guest_cms_enabled`;
 
@@ -142,11 +146,15 @@ export async function getServerSideProps({
         }
       : null;
 
-    // Run auth verification, post query, and site info in a single parallel round-trip
+    // Resolve site info (which includes project_id) and auth state in parallel
+    const infoPromise = fetch(siteInfoUrl, {
+      method: 'POST',
+      headers: { ...anonHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ target_project_slug: projectSlug }),
+    });
+
     let isAuthenticated = false;
     let guestAccess = false;
-    let postRes: Response;
-    let infoRes: Response;
 
     if (authHeaders) {
       const jwtSub = cookieToken ? decodeJwtSub(cookieToken) : null;
@@ -154,18 +162,11 @@ export async function getServerSideProps({
         ? `${baseUrl}/rest/v1/members?select=user_id,status,role&user_id=eq.${encodeURIComponent(jwtSub)}&limit=1`
         : null;
 
-      const [userRes, memberRes, authedPostRes, siteInfoRes] = await Promise.all([
+      const [userRes, memberRes] = await Promise.all([
         fetch(`${baseUrl}/auth/v1/user`, { headers: authHeaders }),
         memberUrl ? fetch(memberUrl, { headers: authHeaders }) : Promise.resolve(null),
-        fetch(postUrl, { headers: authHeaders }),
-        fetch(siteInfoUrl, {
-          method: 'POST',
-          headers: { ...anonHeaders, 'content-type': 'application/json' },
-          body: '{}',
-        }),
       ]);
 
-      let memberApproved = false;
       if (userRes.ok && memberRes?.ok && jwtSub) {
         const [userData, rows] = (await Promise.all([
           userRes.json(),
@@ -178,85 +179,74 @@ export async function getServerSideProps({
           typeof userData?.id === 'string' &&
           userData.id === jwtSub &&
           userData.is_anonymous !== true;
-        memberApproved =
+        isAuthenticated =
           validUser &&
           Array.isArray(rows) &&
           rows[0]?.user_id === userData.id &&
           rows[0]?.status === 'approved';
       }
-
-      isAuthenticated = memberApproved;
-      infoRes = siteInfoRes;
-
-      if (isAuthenticated) {
-        postRes = authedPostRes;
-      } else {
-        // Cookie token was expired/invalid or user is not yet approved — fall back to anon query + guest access check
-        const [anonPostRes, guestRes] = await Promise.all([
-          fetch(postUrl, { headers: anonHeaders }),
-          fetch(guestRpcUrl, {
-            method: 'POST',
-            headers: { ...anonHeaders, 'content-type': 'application/json' },
-            body: '{}',
-          }),
-        ]);
-        postRes = anonPostRes;
-        if (guestRes.ok) {
-          guestAccess = (await guestRes.json()) === true;
-        }
-      }
-    } else {
-      const [anonPostRes, siteInfoRes, guestRes] = await Promise.all([
-        fetch(postUrl, { headers: anonHeaders }),
-        fetch(siteInfoUrl, {
-          method: 'POST',
-          headers: { ...anonHeaders, 'content-type': 'application/json' },
-          body: '{}',
-        }),
-        fetch(guestRpcUrl, {
-          method: 'POST',
-          headers: { ...anonHeaders, 'content-type': 'application/json' },
-          body: '{}',
-        }),
-      ]);
-      postRes = anonPostRes;
-      infoRes = siteInfoRes;
-      if (guestRes.ok) {
-        guestAccess = (await guestRes.json()) === true;
-      }
     }
 
-    let initialPost: Post | null = null;
-    if (postRes.ok) {
-      const rows = (await postRes.json()) as Array<Record<string, unknown>>;
-      const row = Array.isArray(rows) ? rows[0] : null;
-      if (row && typeof row.id === 'string') {
-        initialPost = {
-          id: row.id,
-          slug: String(row.slug ?? ''),
-          title: String(row.title ?? ''),
-          content: String(row.content ?? ''),
-          directory: typeof row.directory === 'string' ? row.directory : '',
-          position: typeof row.position === 'number' ? row.position : 0,
-          metadata: normalizeServerMetadata(row.metadata),
-          is_published: Boolean(row.is_published),
-          created_at: String(row.created_at ?? ''),
-          updated_at: String(row.updated_at ?? ''),
-        };
-      }
-    }
-
+    const infoRes = await infoPromise;
     let siteInfo: ServerSiteInfo = { site_title: 'contunty', site_intro: '' };
     if (infoRes.ok) {
       const info = (await infoRes.json()) as Record<string, unknown> | null;
       if (info && typeof info === 'object') {
         siteInfo = {
+          project_id: typeof info.project_id === 'string' ? info.project_id : undefined,
+          project_slug: typeof info.project_slug === 'string' ? info.project_slug : undefined,
+          project_name: typeof info.project_name === 'string' ? info.project_name : undefined,
           site_title:
             typeof info.site_title === 'string' && info.site_title.trim()
               ? info.site_title.trim()
               : 'contunty',
           site_intro: typeof info.site_intro === 'string' ? info.site_intro : '',
         };
+      }
+    }
+
+    if (!isAuthenticated) {
+      const guestRes = await fetch(guestRpcUrl, {
+        method: 'POST',
+        headers: { ...anonHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ target_project_slug: projectSlug }),
+      });
+      if (guestRes.ok) {
+        guestAccess = (await guestRes.json()) === true;
+      }
+    }
+
+    let initialPost: Post | null = null;
+    if (siteInfo.project_id && (isAuthenticated || guestAccess)) {
+      const column = UUID_REGEX.test(idOrSlug) ? 'id' : 'slug';
+      const select =
+        'id,project_id,slug,title,content,directory,position,metadata,is_published,created_at,updated_at';
+      const postUrl = `${baseUrl}/rest/v1/posts?select=${select}&project_id=eq.${encodeURIComponent(
+        siteInfo.project_id,
+      )}&${column}=eq.${encodeURIComponent(idOrSlug)}&limit=1`;
+
+      const postRes = await fetch(postUrl, {
+        headers: isAuthenticated && authHeaders ? authHeaders : anonHeaders,
+      });
+
+      if (postRes.ok) {
+        const rows = (await postRes.json()) as Array<Record<string, unknown>>;
+        const row = Array.isArray(rows) ? rows[0] : null;
+        if (row && typeof row.id === 'string') {
+          initialPost = {
+            id: row.id,
+            project_id: String(row.project_id ?? siteInfo.project_id),
+            slug: String(row.slug ?? ''),
+            title: String(row.title ?? ''),
+            content: String(row.content ?? ''),
+            directory: typeof row.directory === 'string' ? row.directory : '',
+            position: typeof row.position === 'number' ? row.position : 0,
+            metadata: normalizeServerMetadata(row.metadata),
+            is_published: Boolean(row.is_published),
+            created_at: String(row.created_at ?? ''),
+            updated_at: String(row.updated_at ?? ''),
+          };
+        }
       }
     }
 
@@ -277,6 +267,7 @@ export async function getServerSideProps({
 }
 
 function ContentView({
+  projectSlug,
   idOrSlug,
   serverPost,
   serverSiteInfo,
@@ -284,6 +275,7 @@ function ContentView({
   serverChecked,
   highlightedBlocks,
 }: {
+  projectSlug: string;
   idOrSlug: string;
   serverPost: Post | null;
   serverSiteInfo?: ServerSiteInfo;
@@ -291,18 +283,26 @@ function ContentView({
   serverChecked?: boolean;
   highlightedBlocks?: Record<string, string>;
 }) {
-  const { isGuest, loading: authLoading } = useAuth();
+  const { isApproved, isGuest, loading: authLoading } = useAuth();
   const effectiveIsGuest = authLoading
     ? Boolean(serverAuth && !serverAuth.isAuthenticated && serverAuth.guestAccess)
     : isGuest;
   const router = useRouter();
-  const dataState = useDataStore();
-  const { settings } = useSettings(!effectiveIsGuest);
+  const { project, loading: projectLoading, notFound: projectNotFound } = useProjectBySlug(
+    projectSlug,
+    isApproved,
+  );
+  const projectId = project?.id ?? serverSiteInfo?.project_id;
+  const projectBase = `/${encodeURIComponent(projectSlug)}`;
+  const { settings } = useSettings(projectId, !effectiveIsGuest && Boolean(projectId), projectSlug);
 
-  const cachedFromStore = idOrSlug ? getDataStore().getCachedPost(idOrSlug) : null;
+  const cachedFromStore =
+    projectId && idOrSlug ? getDataStore().getCachedPost(projectId, idOrSlug) : null;
 
   const matchingServerPost =
-    serverPost && (serverPost.id === idOrSlug || serverPost.slug === idOrSlug)
+    serverPost &&
+    (!projectId || serverPost.project_id === projectId) &&
+    (serverPost.id === idOrSlug || serverPost.slug === idOrSlug)
       ? serverPost
       : null;
 
@@ -310,7 +310,7 @@ function ContentView({
   const siteTitle =
     settings.site_title !== 'contunty'
       ? settings.site_title
-      : (serverSiteInfo?.site_title ?? settings.site_title);
+      : (serverSiteInfo?.site_title ?? project?.name ?? settings.site_title);
 
   const [loading, setLoading] = useState(!post);
   const [notFound, setNotFound] = useState(false);
@@ -328,22 +328,29 @@ function ContentView({
         return;
       }
 
-      if (matchingServerPost) {
-        getDataStore().seedPost(matchingServerPost);
+      if (matchingServerPost && projectId) {
+        getDataStore().seedPost(projectId, matchingServerPost);
         setLoading(false);
         setNotFound(false);
         return;
       }
 
-      const cached = getDataStore().getCachedPost(idOrSlug);
+      if (!projectId) {
+        if (projectNotFound) {
+          setNotFound(true);
+          setLoading(false);
+        }
+        return;
+      }
+
+      const cached = getDataStore().getCachedPost(projectId, idOrSlug);
       if (cached) {
-        void getDataStore().loadPostById(idOrSlug);
+        void getDataStore().loadPostById(projectId, idOrSlug);
         setLoading(false);
         setNotFound(false);
         return;
       }
 
-      // If the server actually checked with matching auth level and returned null, no need to re-fetch
       if (
         serverChecked &&
         serverPost === null &&
@@ -365,7 +372,7 @@ function ContentView({
       setNotFound(false);
 
       try {
-        const fetched = await getDataStore().loadPostById(idOrSlug);
+        const fetched = await getDataStore().loadPostById(projectId, idOrSlug);
         if (!active) return;
         if (!fetched) {
           setNotFound(true);
@@ -386,6 +393,8 @@ function ContentView({
       active = false;
     };
   }, [
+    projectId,
+    projectNotFound,
     idOrSlug,
     matchingServerPost,
     effectiveIsGuest,
@@ -396,24 +405,23 @@ function ContentView({
     serverChecked,
   ]);
 
-  // Canonicalize /c/<uuid> to /c/<slug> once the post is loaded
   useEffect(() => {
     if (!post) return;
     if (idOrSlug !== post.slug && idOrSlug === post.id) {
-      void router.replace(`/c/${encodeURIComponent(post.slug)}`);
+      void router.replace(`${projectBase}/c/${encodeURIComponent(post.slug)}`);
     }
-  }, [post, idOrSlug, router]);
+  }, [post, idOrSlug, projectBase, router]);
 
   async function handleSave(input: PostInput) {
-    if (!post || effectiveIsGuest) return;
+    if (!post || !projectId || effectiveIsGuest) return;
     setSaving(true);
     setError(null);
     setSavedNotice(null);
     try {
-      const updated = await getDataStore().updatePost(post.id, input);
+      const updated = await getDataStore().updatePost(projectId, post.id, input);
       setSavedNotice(updated.is_published ? 'Published' : 'Draft saved');
       if (updated.slug !== idOrSlug) {
-        void router.replace(`/c/${encodeURIComponent(updated.slug)}`);
+        void router.replace(`${projectBase}/c/${encodeURIComponent(updated.slug)}`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update content.');
@@ -422,7 +430,7 @@ function ContentView({
     }
   }
 
-  if (loading && !post) {
+  if ((loading || projectLoading) && !post) {
     return (
       <>
         <Head>
@@ -432,7 +440,7 @@ function ContentView({
           <header className="editor-bar">
             <div className="editor-bar-inner">
               <div className="editor-bar-left">
-                <Link href="/" className="btn btn--ghost btn--sm">
+                <Link href={projectBase} className="btn btn--ghost btn--sm">
                   <i className="ri-arrow-left-line icon icon--sm" aria-hidden="true" />
                   <span>Content</span>
                 </Link>
@@ -460,17 +468,17 @@ function ContentView({
     );
   }
 
-  if (notFound || !post || (effectiveIsGuest && !post.is_published)) {
+  if (projectNotFound || notFound || !post || !projectId || (effectiveIsGuest && !post.is_published)) {
     return (
       <>
         <Head>
           <title>{`${siteTitle} - contunty`}</title>
         </Head>
-        <AppShell siteTitle={siteTitle}>
+        <AppShell siteTitle={siteTitle} project={project}>
           <div className="empty-state">
-            <p>{error || 'Content not found.'}</p>
-            <Link href="/" className="btn">
-              Back to content
+            <p>{error || (projectNotFound ? 'Project not found.' : 'Content not found.')}</p>
+            <Link href={projectNotFound ? '/' : projectBase} className="btn">
+              {projectNotFound ? 'Back to projects' : 'Back to content'}
             </Link>
           </div>
         </AppShell>
@@ -488,10 +496,14 @@ function ContentView({
           <title>{`${post.title} - ${siteTitle}`}</title>
           {description ? <meta name="description" content={description} /> : <></>}
         </Head>
-        <AppShell siteTitle={siteTitle}>
+        <AppShell siteTitle={siteTitle} project={project}>
           <div className="page-header">
             <div>
-              <Link href="/" className="btn btn--ghost btn--sm" style={{ marginBottom: 12 }}>
+              <Link
+                href={projectBase}
+                className="btn btn--ghost btn--sm"
+                style={{ marginBottom: 12 }}
+              >
                 <i className="ri-arrow-left-line icon icon--sm" aria-hidden="true" />
                 <span>Content</span>
               </Link>
@@ -558,6 +570,8 @@ function ContentView({
       </Head>
       <PostEditor
         mode="edit"
+        projectId={projectId}
+        projectSlug={projectSlug}
         initialTitle={post.title}
         initialSlug={post.slug}
         initialContent={post.content}
@@ -577,6 +591,8 @@ function ContentView({
 
 export default function ContentPage({ props, params }: ContentPageProps) {
   const routeParams = useParams();
+  const rawProject = params?.project ?? routeParams?.project;
+  const projectSlug = Array.isArray(rawProject) ? rawProject[0] : (rawProject ?? '');
   const rawId = params?.id ?? routeParams?.id;
   const idOrSlug = Array.isArray(rawId) ? rawId[0] : (rawId ?? '');
   const serverPost = props?.initialPost ?? null;
@@ -596,8 +612,13 @@ export default function ContentPage({ props, params }: ContentPageProps) {
         <title>{ssrTitle}</title>
         {ssrDesc ? <meta name="description" content={ssrDesc} /> : <></>}
       </Head>
-      <RequireAuth allowGuest initialAuth={serverChecked ? serverAuth : undefined}>
+      <RequireAuth
+        allowGuest
+        projectSlug={projectSlug}
+        initialAuth={serverChecked ? serverAuth : undefined}
+      >
         <ContentView
+          projectSlug={projectSlug}
           idOrSlug={idOrSlug}
           serverPost={serverPost}
           serverSiteInfo={serverSiteInfo}

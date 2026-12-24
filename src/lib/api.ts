@@ -19,12 +19,28 @@ import type {
   PostMetadata,
   PostSummary,
   PrettierProseWrap,
+  Project,
+  ProjectInput,
   StorageImage,
   ThemePreference,
 } from '../types/database';
 
 export const TITLE_TEMPLATE_KEY = 'title_template';
 export const IMAGE_STORAGE_BUCKET = 'images';
+
+export const RESERVED_PROJECT_SLUGS = new Set([
+  'login',
+  'guide',
+  'settings',
+  'write',
+  'images',
+  'c',
+  'api',
+  'new',
+  'projects',
+  '_error',
+  '_layout',
+]);
 
 export const DEFAULT_SETTINGS: AppSettings = {
   title_template: DEFAULT_TITLE_TEMPLATE,
@@ -47,6 +63,25 @@ export const DEFAULT_SETTINGS: AppSettings = {
   site_intro: '',
   site_url: '',
 };
+
+export function normalizeProjectSlug(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function validateProjectSlug(raw: string): string | null {
+  const slug = normalizeProjectSlug(raw);
+  if (!slug) return 'Project slug is required (letters, numbers, hyphens).';
+  if (slug.length > 64) return 'Project slug must be 64 characters or fewer.';
+  if (RESERVED_PROJECT_SLUGS.has(slug)) {
+    return `"${slug}" is a reserved route name. Choose a different slug.`;
+  }
+  return null;
+}
 
 export function sanitizeHttpUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -142,13 +177,167 @@ function normalizeMetadata(raw: unknown): PostMetadata {
   return result;
 }
 
-export async function listPosts(): Promise<PostSummary[]> {
+function normalizeProject(row: Record<string, unknown>): Project {
+  return {
+    id: String(row.id ?? ''),
+    slug: String(row.slug ?? ''),
+    name: String(row.name ?? ''),
+    description: typeof row.description === 'string' ? row.description : '',
+    site_title:
+      typeof row.site_title === 'string' && row.site_title.trim()
+        ? row.site_title.trim()
+        : undefined,
+    site_intro: typeof row.site_intro === 'string' ? row.site_intro : undefined,
+    created_at: String(row.created_at ?? ''),
+    updated_at: String(row.updated_at ?? ''),
+  };
+}
+
+// ---------- Projects ----------
+
+export async function listProjects(): Promise<Project[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('projects')
+    .select('id, slug, name, description, created_at, updated_at')
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (data ?? []).map((row) => normalizeProject(row as Record<string, unknown>));
+}
+
+export async function listPublicProjects(): Promise<Project[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('list_public_projects');
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (Array.isArray(data) ? data : []).map((row) =>
+    normalizeProject(row as Record<string, unknown>),
+  );
+}
+
+export async function getProjectBySlug(slug: string): Promise<Project | null> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('projects')
+    .select('id, slug, name, description, created_at, updated_at')
+    .eq('slug', slug)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (!data) return null;
+  return normalizeProject(data as Record<string, unknown>);
+}
+
+export async function createProject(input: ProjectInput): Promise<Project> {
+  const name = input.name.trim();
+  if (!name) {
+    throw new Error('Project name is required.');
+  }
+
+  const slug = normalizeProjectSlug(input.slug || name);
+  const slugError = validateProjectSlug(slug);
+  if (slugError) {
+    throw new Error(slugError);
+  }
+
+  const description = (input.description ?? '').trim();
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('projects')
+    .insert({ name, slug, description })
+    .select('id, slug, name, description, created_at, updated_at')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error(`Project slug "${slug}" is already in use.`);
+    }
+    throw new Error(error.message);
+  }
+
+  const created = normalizeProject(data as Record<string, unknown>);
+
+  // Seed default project settings so site_title and site_intro match the project
+  await supabase.from('settings').upsert(
+    [
+      { project_id: created.id, key: 'site_title', value: created.name },
+      { project_id: created.id, key: 'site_intro', value: created.description },
+      { project_id: created.id, key: 'title_template', value: DEFAULT_SETTINGS.title_template },
+      { project_id: created.id, key: 'guest_cms_access', value: 'false' },
+      { project_id: created.id, key: 'public_drafts_enabled', value: 'false' },
+    ],
+    { onConflict: 'project_id,key' },
+  );
+
+  return created;
+}
+
+export async function updateProject(
+  id: string,
+  input: Partial<ProjectInput>,
+): Promise<Project> {
+  const patch: Record<string, string> = {};
+  if (typeof input.name === 'string') {
+    const trimmed = input.name.trim();
+    if (!trimmed) throw new Error('Project name cannot be empty.');
+    patch.name = trimmed;
+  }
+  if (typeof input.slug === 'string') {
+    const slug = normalizeProjectSlug(input.slug);
+    const slugError = validateProjectSlug(slug);
+    if (slugError) throw new Error(slugError);
+    patch.slug = slug;
+  }
+  if (typeof input.description === 'string') {
+    patch.description = input.description.trim();
+  }
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('projects')
+    .update(patch)
+    .eq('id', id)
+    .select('id, slug, name, description, created_at, updated_at')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error(`Project slug "${patch.slug}" is already in use.`);
+    }
+    throw new Error(error.message);
+  }
+
+  return normalizeProject(data as Record<string, unknown>);
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.from('projects').delete().eq('id', id);
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+// ---------- Posts (scoped per project) ----------
+
+export async function listPosts(projectId: string): Promise<PostSummary[]> {
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('posts')
     .select(
-      'id, slug, title, directory, position, metadata, is_published, created_at, updated_at',
+      'id, project_id, slug, title, directory, position, metadata, is_published, created_at, updated_at',
     )
+    .eq('project_id', projectId)
     .order('position', { ascending: true })
     .order('updated_at', { ascending: false });
 
@@ -174,14 +363,18 @@ export async function listPosts(): Promise<PostSummary[]> {
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function getPostById(idOrSlug: string): Promise<Post | null> {
+export async function getPostById(
+  projectId: string,
+  idOrSlug: string,
+): Promise<Post | null> {
   const supabase = getSupabaseClient();
   const column = UUID_REGEX.test(idOrSlug) ? 'id' : 'slug';
   const { data, error } = await supabase
     .from('posts')
     .select(
-      'id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
+      'id, project_id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
     )
+    .eq('project_id', projectId)
     .eq(column, idOrSlug)
     .maybeSingle();
 
@@ -206,7 +399,7 @@ export async function getPostById(idOrSlug: string): Promise<Post | null> {
   };
 }
 
-export async function createPost(input: PostInput): Promise<Post> {
+export async function createPost(projectId: string, input: PostInput): Promise<Post> {
   const supabase = getSupabaseClient();
   const title = input.title.trim();
   const slug = input.slug.trim() || generateSlug(title);
@@ -217,6 +410,7 @@ export async function createPost(input: PostInput): Promise<Post> {
   const { data, error } = await supabase
     .from('posts')
     .insert({
+      project_id: projectId,
       title,
       slug,
       content: input.content,
@@ -226,13 +420,13 @@ export async function createPost(input: PostInput): Promise<Post> {
       is_published: input.is_published,
     })
     .select(
-      'id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
+      'id, project_id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
     )
     .single();
 
   if (error) {
     if (error.code === '23505') {
-      throw new Error(`Slug "${slug}" is already in use. Choose a different slug.`);
+      throw new Error(`Slug "${slug}" is already in use in this project. Choose a different slug.`);
     }
     throw new Error(error.message);
   }
@@ -252,7 +446,11 @@ export async function createPost(input: PostInput): Promise<Post> {
   };
 }
 
-export async function updatePost(id: string, input: PostInput): Promise<Post> {
+export async function updatePost(
+  projectId: string,
+  id: string,
+  input: PostInput,
+): Promise<Post> {
   const supabase = getSupabaseClient();
   const title = input.title.trim();
   const slug = input.slug.trim() || generateSlug(title);
@@ -269,15 +467,16 @@ export async function updatePost(id: string, input: PostInput): Promise<Post> {
       metadata,
       is_published: input.is_published,
     })
+    .eq('project_id', projectId)
     .eq('id', id)
     .select(
-      'id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
+      'id, project_id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
     )
     .single();
 
   if (error) {
     if (error.code === '23505') {
-      throw new Error(`Slug "${slug}" is already in use. Choose a different slug.`);
+      throw new Error(`Slug "${slug}" is already in use in this project. Choose a different slug.`);
     }
     throw new Error(error.message);
   }
@@ -298,6 +497,7 @@ export async function updatePost(id: string, input: PostInput): Promise<Post> {
 }
 
 export async function updatePostPositions(
+  projectId: string,
   updates: Array<{ id: string; position: number }>,
 ): Promise<void> {
   if (updates.length === 0) return;
@@ -305,7 +505,11 @@ export async function updatePostPositions(
 
   const results = await Promise.all(
     updates.map(({ id, position }) =>
-      supabase.from('posts').update({ position }).eq('id', id),
+      supabase
+        .from('posts')
+        .update({ position })
+        .eq('project_id', projectId)
+        .eq('id', id),
     ),
   );
 
@@ -315,12 +519,17 @@ export async function updatePostPositions(
   }
 }
 
-export async function updatePostDirectory(id: string, directory: string): Promise<void> {
+export async function updatePostDirectory(
+  projectId: string,
+  id: string,
+  directory: string,
+): Promise<void> {
   const supabase = getSupabaseClient();
   const normalized = normalizeDirectoryName(directory);
   const { error } = await supabase
     .from('posts')
     .update({ directory: normalized })
+    .eq('project_id', projectId)
     .eq('id', id);
 
   if (error) {
@@ -329,6 +538,7 @@ export async function updatePostDirectory(id: string, directory: string): Promis
 }
 
 export async function renamePostsDirectory(
+  projectId: string,
   oldDirectory: string,
   newDirectory: string,
 ): Promise<void> {
@@ -340,6 +550,7 @@ export async function renamePostsDirectory(
   const { error } = await supabase
     .from('posts')
     .update({ directory: to })
+    .eq('project_id', projectId)
     .eq('directory', from);
 
   if (error) {
@@ -347,13 +558,21 @@ export async function renamePostsDirectory(
   }
 }
 
-export async function saveDirectories(directories: string[]): Promise<string[]> {
+export async function saveDirectories(
+  projectId: string,
+  directories: string[],
+): Promise<string[]> {
   const supabase = getSupabaseClient();
   const normalized = normalizeDirectoryList(directories);
 
-  const { error } = await supabase
-    .from('settings')
-    .upsert({ key: 'directories', value: JSON.stringify(normalized) }, { onConflict: 'key' });
+  const { error } = await supabase.from('settings').upsert(
+    {
+      project_id: projectId,
+      key: 'directories',
+      value: JSON.stringify(normalized),
+    },
+    { onConflict: 'project_id,key' },
+  );
 
   if (error) {
     throw new Error(error.message);
@@ -362,18 +581,27 @@ export async function saveDirectories(directories: string[]): Promise<string[]> 
   return normalized;
 }
 
-export async function deletePost(id: string): Promise<void> {
+export async function deletePost(projectId: string, id: string): Promise<void> {
   const supabase = getSupabaseClient();
-  const { error } = await supabase.from('posts').delete().eq('id', id);
+  const { error } = await supabase
+    .from('posts')
+    .delete()
+    .eq('project_id', projectId)
+    .eq('id', id);
 
   if (error) {
     throw new Error(error.message);
   }
 }
 
-export async function getSettings(): Promise<AppSettings> {
+// ---------- Settings (scoped per project) ----------
+
+export async function getSettings(projectId: string): Promise<AppSettings> {
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase.from('settings').select('key, value');
+  const { data, error } = await supabase
+    .from('settings')
+    .select('key, value')
+    .eq('project_id', projectId);
 
   if (error) {
     throw new Error(error.message);
@@ -484,12 +712,14 @@ export async function getSettings(): Promise<AppSettings> {
   };
 }
 
-export async function getPublicSiteInfo(): Promise<{
+export async function getPublicSiteInfo(projectSlug?: string): Promise<{
   site_title: string;
   site_intro: string;
 }> {
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase.rpc('get_public_site_info');
+  const { data, error } = await supabase.rpc('get_public_site_info', {
+    target_project_slug: projectSlug ?? null,
+  });
 
   if (error || !data || typeof data !== 'object') {
     return { site_title: DEFAULT_SETTINGS.site_title, site_intro: '' };
@@ -505,7 +735,10 @@ export async function getPublicSiteInfo(): Promise<{
   };
 }
 
-export async function saveSettings(next: AppSettings): Promise<AppSettings> {
+export async function saveSettings(
+  projectId: string,
+  next: AppSettings,
+): Promise<AppSettings> {
   const supabase = getSupabaseClient();
   const normalizedSchema = normalizeMetadataSchema(next.metadata_schema);
   const normalizedDirectories = normalizeDirectoryList(next.directories);
@@ -539,30 +772,66 @@ export async function saveSettings(next: AppSettings): Promise<AppSettings> {
   };
 
   const rows = [
-    { key: 'title_template', value: normalized.title_template },
-    { key: 'default_content', value: normalized.default_content },
-    { key: 'default_publish_status', value: normalized.default_publish_status },
-    { key: 'editor_default_view', value: normalized.editor_default_view },
-    { key: 'editor_font_size', value: String(normalized.editor_font_size) },
-    { key: 'editor_tab_size', value: String(normalized.editor_tab_size) },
-    { key: 'editor_highlight', value: String(normalized.editor_highlight) },
-    { key: 'editor_format_on_save', value: String(normalized.editor_format_on_save) },
-    { key: 'editor_theme', value: normalized.editor_theme },
-    { key: 'prettier_prose_wrap', value: normalized.prettier_prose_wrap },
-    { key: 'prettier_print_width', value: String(normalized.prettier_print_width) },
-    { key: 'prettier_single_quote', value: String(normalized.prettier_single_quote) },
-    { key: 'metadata_schema', value: JSON.stringify(normalizedSchema) },
-    { key: 'directories', value: JSON.stringify(normalizedDirectories) },
-    { key: 'guest_cms_access', value: String(normalized.guest_cms_access) },
-    { key: 'public_drafts_enabled', value: String(normalized.public_drafts_enabled) },
-    { key: 'site_title', value: normalized.site_title },
-    { key: 'site_intro', value: normalized.site_intro },
-    { key: 'site_url', value: normalized.site_url },
+    { project_id: projectId, key: 'title_template', value: normalized.title_template },
+    { project_id: projectId, key: 'default_content', value: normalized.default_content },
+    {
+      project_id: projectId,
+      key: 'default_publish_status',
+      value: normalized.default_publish_status,
+    },
+    { project_id: projectId, key: 'editor_default_view', value: normalized.editor_default_view },
+    {
+      project_id: projectId,
+      key: 'editor_font_size',
+      value: String(normalized.editor_font_size),
+    },
+    { project_id: projectId, key: 'editor_tab_size', value: String(normalized.editor_tab_size) },
+    {
+      project_id: projectId,
+      key: 'editor_highlight',
+      value: String(normalized.editor_highlight),
+    },
+    {
+      project_id: projectId,
+      key: 'editor_format_on_save',
+      value: String(normalized.editor_format_on_save),
+    },
+    { project_id: projectId, key: 'editor_theme', value: normalized.editor_theme },
+    {
+      project_id: projectId,
+      key: 'prettier_prose_wrap',
+      value: normalized.prettier_prose_wrap,
+    },
+    {
+      project_id: projectId,
+      key: 'prettier_print_width',
+      value: String(normalized.prettier_print_width),
+    },
+    {
+      project_id: projectId,
+      key: 'prettier_single_quote',
+      value: String(normalized.prettier_single_quote),
+    },
+    { project_id: projectId, key: 'metadata_schema', value: JSON.stringify(normalizedSchema) },
+    { project_id: projectId, key: 'directories', value: JSON.stringify(normalizedDirectories) },
+    {
+      project_id: projectId,
+      key: 'guest_cms_access',
+      value: String(normalized.guest_cms_access),
+    },
+    {
+      project_id: projectId,
+      key: 'public_drafts_enabled',
+      value: String(normalized.public_drafts_enabled),
+    },
+    { project_id: projectId, key: 'site_title', value: normalized.site_title },
+    { project_id: projectId, key: 'site_intro', value: normalized.site_intro },
+    { project_id: projectId, key: 'site_url', value: normalized.site_url },
   ];
 
   const { error } = await supabase
     .from('settings')
-    .upsert(rows, { onConflict: 'key' });
+    .upsert(rows, { onConflict: 'project_id,key' });
 
   if (error) {
     throw new Error(error.message);
@@ -571,39 +840,7 @@ export async function saveSettings(next: AppSettings): Promise<AppSettings> {
   return normalized;
 }
 
-export async function getTitleTemplate(): Promise<string> {
-  const supabase = getSupabaseClient();
-  const { data, error } = await supabase
-    .from('settings')
-    .select('value')
-    .eq('key', TITLE_TEMPLATE_KEY)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  if (data && typeof data.value === 'string' && data.value.trim().length > 0) {
-    return data.value;
-  }
-
-  return DEFAULT_TITLE_TEMPLATE;
-}
-
-export async function saveTitleTemplate(template: string): Promise<string> {
-  const supabase = getSupabaseClient();
-  const value = template.trim() || DEFAULT_TITLE_TEMPLATE;
-
-  const { error } = await supabase
-    .from('settings')
-    .upsert({ key: TITLE_TEMPLATE_KEY, value }, { onConflict: 'key' });
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return value;
-}
+// ---------- Images (scoped per project folder) ----------
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_IMAGE_MIME_TO_EXT: Record<string, string> = {
@@ -614,7 +851,10 @@ const ALLOWED_IMAGE_MIME_TO_EXT: Record<string, string> = {
   'image/avif': 'avif',
 };
 
-export async function uploadImageWithMeta(file: File): Promise<StorageImage> {
+export async function uploadImageWithMeta(
+  projectId: string,
+  file: File,
+): Promise<StorageImage> {
   if (file.size > MAX_IMAGE_BYTES) {
     throw new Error('Image exceeds the 10 MB upload limit.');
   }
@@ -629,7 +869,7 @@ export async function uploadImageWithMeta(file: File): Promise<StorageImage> {
   const supabase = getSupabaseClient();
   const datePath = formatDateYYYYMMDD().replace(/-/g, '/');
   const name = `${Date.now()}-${generateRandomToken(6)}.${ext}`;
-  const filePath = `${datePath}/${name}`;
+  const filePath = `${projectId}/${datePath}/${name}`;
 
   const { error: uploadError } = await supabase.storage
     .from(IMAGE_STORAGE_BUCKET)
@@ -656,18 +896,18 @@ export async function uploadImageWithMeta(file: File): Promise<StorageImage> {
   };
 }
 
-export async function uploadImage(file: File): Promise<string> {
-  const uploaded = await uploadImageWithMeta(file);
+export async function uploadImage(projectId: string, file: File): Promise<string> {
+  const uploaded = await uploadImageWithMeta(projectId, file);
   return uploaded.publicUrl;
 }
 
-export async function listImages(): Promise<StorageImage[]> {
+export async function listImages(projectId: string): Promise<StorageImage[]> {
   const supabase = getSupabaseClient();
   const bucket = supabase.storage.from(IMAGE_STORAGE_BUCKET);
   const results: StorageImage[] = [];
 
   async function walk(prefix: string, depth: number) {
-    if (depth > 4) return;
+    if (depth > 5) return;
     const { data, error } = await bucket.list(prefix, {
       limit: 100,
       sortBy: { column: 'created_at', order: 'desc' },
@@ -705,7 +945,7 @@ export async function listImages(): Promise<StorageImage[]> {
     }
   }
 
-  await walk('', 0);
+  await walk(projectId, 0);
 
   return results.sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
@@ -719,6 +959,8 @@ export async function deleteImage(path: string): Promise<void> {
     throw new Error(error.message);
   }
 }
+
+// ---------- Members (global) ----------
 
 function normalizeMember(row: Record<string, unknown>): Member {
   const rawRole = row.role;

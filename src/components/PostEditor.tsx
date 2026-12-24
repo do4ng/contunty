@@ -40,6 +40,8 @@ const SUGGESTED_META_KEYS = ['description', 'cover', 'author', 'excerpt'] as con
 
 interface PostEditorProps {
   mode: 'create' | 'edit';
+  projectId: string;
+  projectSlug: string;
   initialTitle?: string;
   initialSlug?: string;
   initialContent?: string;
@@ -122,6 +124,8 @@ function stripExtension(filename: string): string {
 
 export function PostEditor({
   mode,
+  projectId,
+  projectSlug,
   initialTitle = '',
   initialSlug = '',
   initialContent = '',
@@ -437,7 +441,7 @@ export function PostEditor({
         hasImageUpload = true;
         setUploading(true);
         try {
-          const uploaded = await getDataStore().uploadImage(file);
+          const uploaded = await getDataStore().uploadImage(projectId, file);
           const alt = stripExtension(file.name) || 'image';
           snippets.push(`![${alt}](${uploaded.publicUrl})`);
         } catch (err) {
@@ -728,7 +732,7 @@ export function PostEditor({
         <div className="editor-bar-inner">
           <div className="editor-bar-left">
             <Link
-              href="/"
+              href={projectSlug ? `/${encodeURIComponent(projectSlug)}` : '/'}
               className="btn btn--ghost btn--sm"
               aria-label="Back to content"
               onClick={(e) => {

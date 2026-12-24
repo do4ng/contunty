@@ -15,7 +15,23 @@
   ],
   "rewrites": [
     {
-      "source": "/c/:id",
+      "source": "/:project/c/:id",
+      "destination": "/api/ssr"
+    },
+    {
+      "source": "/:project/images",
+      "destination": "/api/ssr"
+    },
+    {
+      "source": "/:project/settings",
+      "destination": "/api/ssr"
+    },
+    {
+      "source": "/:project/write",
+      "destination": "/api/ssr"
+    },
+    {
+      "source": "/:project",
       "destination": "/api/ssr"
     },
     {
