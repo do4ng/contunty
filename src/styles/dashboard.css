@@ -238,8 +238,8 @@
   color: var(--ink);
 }
 
-.dir-action-btn--danger,
-.dir-action-btn--danger:hover {
+.dir-action-btn--danger:hover,
+.dir-action-btn--danger:focus-visible {
   color: var(--danger);
 }
 
