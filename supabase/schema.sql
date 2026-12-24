@@ -51,7 +51,7 @@ create index if not exists posts_directory_idx
 
 drop trigger if exists set_posts_updated_at on public.posts;
 create trigger set_posts_updated_at
-  before update on public.posts
+  before update of slug, title, content, directory, metadata, is_published on public.posts
   for each row
   execute function public.handle_updated_at();
 
