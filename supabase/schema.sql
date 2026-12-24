@@ -88,16 +88,23 @@ create table if not exists public.settings (
   primary key (project_id, key)
 );
 
+-- Safe migration if settings table already existed without project_id
+alter table public.settings
+  add column if not exists project_id uuid references public.projects (id) on delete cascade;
+
 drop trigger if exists set_settings_updated_at on public.settings;
 create trigger set_settings_updated_at
   before update on public.settings
   for each row
   execute function public.handle_updated_at();
 
--- Seed default project if empty and default settings
+-- Seed default project, backfill legacy rows, enforce constraints, and seed default settings
 do $$
 declare
   default_project_id uuid;
+  existing_title text;
+  existing_intro text;
+  settings_pk_cols text[];
 begin
   select id into default_project_id
   from public.projects
@@ -105,9 +112,58 @@ begin
   limit 1;
 
   if default_project_id is null then
+    select value into existing_title from public.settings where key = 'site_title' limit 1;
+    select value into existing_intro from public.settings where key = 'site_intro' limit 1;
+
     insert into public.projects (slug, name, description)
-    values ('default', 'Default', '')
+    values (
+      'default',
+      coalesce(nullif(trim(existing_title), ''), 'Default'),
+      coalesce(existing_intro, '')
+    )
     returning id into default_project_id;
+  end if;
+
+  update public.posts
+  set project_id = default_project_id
+  where project_id is null;
+
+  update public.settings
+  set project_id = default_project_id
+  where project_id is null;
+
+  alter table public.posts
+    alter column project_id set not null;
+
+  alter table public.posts
+    drop constraint if exists posts_slug_key;
+
+  if not exists (
+    select 1
+    from pg_constraint
+    where conname = 'posts_project_slug_key'
+      and conrelid = 'public.posts'::regclass
+  ) then
+    alter table public.posts
+      add constraint posts_project_slug_key unique (project_id, slug);
+  end if;
+
+  alter table public.settings
+    alter column project_id set not null;
+
+  select array_agg(a.attname order by k.ord)
+  into settings_pk_cols
+  from pg_constraint c
+  join unnest(c.conkey) with ordinality as k(attnum, ord) on true
+  join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum
+  where c.conrelid = 'public.settings'::regclass
+    and c.contype = 'p';
+
+  if settings_pk_cols is distinct from array['project_id', 'key'] then
+    alter table public.settings
+      drop constraint if exists settings_pkey;
+    alter table public.settings
+      add constraint settings_pkey primary key (project_id, key);
   end if;
 
   insert into public.settings (project_id, key, value)
@@ -315,6 +371,7 @@ grant execute on function private.is_project_guest_enabled(uuid) to anon, authen
 
 -- Public read-only RPC returning whether guest read-only browsing is enabled
 -- (for a specific project slug, or for any project when target_project_slug is null)
+drop function if exists public.is_guest_cms_enabled();
 create or replace function public.is_guest_cms_enabled(target_project_slug text default null)
 returns boolean
 language sql
@@ -346,6 +403,7 @@ $$;
 grant execute on function public.is_guest_cms_enabled(text) to anon, authenticated;
 
 -- Public read-only RPC returning non-sensitive blog title & intro for a project
+drop function if exists public.get_public_site_info();
 create or replace function public.get_public_site_info(target_project_slug text default null)
 returns jsonb
 language sql
@@ -504,6 +562,8 @@ create policy "posts_select_anon"
   for select
   to anon
   using (is_published = true or (select private.is_public_drafts_enabled(project_id)));
+
+drop function if exists private.is_public_drafts_enabled();
 
 drop policy if exists "posts_select_authenticated" on public.posts;
 create policy "posts_select_authenticated"
