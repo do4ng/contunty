@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'sendary/components';
 import { usePathname, useRouter } from '$sendary-router';
 import { useAuth } from '../lib/auth';
-import { useDataStore } from '../lib/store';
+import { useDataStore, useOrgSettings } from '../lib/store';
 import {
   applyThemePreference,
   getStoredThemePreference,
@@ -26,8 +26,10 @@ export function AppShell({ siteTitle, project, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, member, isApproved, isAdmin, signOut } = useAuth();
+  const { orgSettings } = useOrgSettings(isApproved);
   const storeState = useDataStore();
   const projects = storeState.projects;
+  const orgName = orgSettings.org_name || 'contunty';
 
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
@@ -136,7 +138,7 @@ export function AppShell({ siteTitle, project, children }: AppShellProps) {
           <div className="brand-group">
             <Link href="/" className="brand" title="All projects">
               <span className="brand-mark" aria-hidden="true" />
-              <span className="brand-text">contunty</span>
+              <span className="brand-text">{orgName}</span>
             </Link>
 
             {project && (
@@ -279,6 +281,16 @@ export function AppShell({ siteTitle, project, children }: AppShellProps) {
                 )}
                 {isApproved && (
                   <Link
+                    href="/settings"
+                    className={`nav-link nav-link--desktop${
+                      pathname === '/settings' ? ' nav-link--active' : ''
+                    }`}
+                  >
+                    Settings
+                  </Link>
+                )}
+                {isApproved && (
+                  <Link
                     href="/guide"
                     className={`nav-link nav-link--desktop${
                       pathname === '/guide' ? ' nav-link--active' : ''
@@ -356,6 +368,20 @@ export function AppShell({ siteTitle, project, children }: AppShellProps) {
                           aria-hidden="true"
                         />
                         <span>Members</span>
+                      </Link>
+                    )}
+                    {isApproved && (
+                      <Link
+                        href="/settings"
+                        role="menuitem"
+                        className="nav-menu-item"
+                        onClick={() => setAvatarMenuOpen(false)}
+                      >
+                        <i
+                          className="ri-settings-3-line icon icon--sm"
+                          aria-hidden="true"
+                        />
+                        <span>Org settings</span>
                       </Link>
                     )}
                     <button

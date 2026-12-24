@@ -174,6 +174,26 @@ begin
   on conflict (project_id, key) do nothing;
 end $$;
 
+-- 4b. Organization settings table (global org-level config)
+create table if not exists public.org_settings (
+  key text primary key,
+  value text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists set_org_settings_updated_at on public.org_settings;
+create trigger set_org_settings_updated_at
+  before update on public.org_settings
+  for each row
+  execute function public.handle_updated_at();
+
+insert into public.org_settings (key, value)
+values
+  ('org_name', 'contunty'),
+  ('org_description', ''),
+  ('default_theme', 'system')
+on conflict (key) do nothing;
+
 -- Private helper schema (non-exposed)
 create schema if not exists private;
 
@@ -495,10 +515,32 @@ $$;
 
 grant execute on function public.list_public_projects() to anon, authenticated;
 
+-- Public read-only RPC returning organization name & description
+create or replace function public.get_public_org_info()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'org_name',
+    coalesce(
+      nullif(trim((select value from public.org_settings where key = 'org_name')), ''),
+      'contunty'
+    ),
+    'org_description',
+    coalesce((select value from public.org_settings where key = 'org_description'), '')
+  );
+$$;
+
+grant execute on function public.get_public_org_info() to anon, authenticated;
+
 -- 6. Enable Row-Level Security (RLS)
 alter table public.projects enable row level security;
 alter table public.posts enable row level security;
 alter table public.settings enable row level security;
+alter table public.org_settings enable row level security;
 alter table public.members enable row level security;
 
 -- 7. Explicit Data API role grants
@@ -512,6 +554,9 @@ grant select, insert, update, delete on table public.posts to authenticated;
 
 revoke all on table public.settings from anon;
 grant select, insert, update, delete on table public.settings to authenticated;
+
+revoke all on table public.org_settings from anon;
+grant select, insert, update, delete on table public.org_settings to authenticated;
 
 revoke all on table public.members from anon;
 revoke insert on table public.members from authenticated;
@@ -620,6 +665,36 @@ create policy "settings_update_authenticated"
 drop policy if exists "settings_delete_authenticated" on public.settings;
 create policy "settings_delete_authenticated"
   on public.settings
+  for delete
+  to authenticated
+  using ((select private.is_admin()));
+
+-- 10b. RLS Policies: org_settings
+drop policy if exists "org_settings_select_authenticated" on public.org_settings;
+create policy "org_settings_select_authenticated"
+  on public.org_settings
+  for select
+  to authenticated
+  using ((select private.is_approved_member()));
+
+drop policy if exists "org_settings_insert_authenticated" on public.org_settings;
+create policy "org_settings_insert_authenticated"
+  on public.org_settings
+  for insert
+  to authenticated
+  with check ((select private.is_admin()));
+
+drop policy if exists "org_settings_update_authenticated" on public.org_settings;
+create policy "org_settings_update_authenticated"
+  on public.org_settings
+  for update
+  to authenticated
+  using ((select private.is_admin()))
+  with check ((select private.is_admin()));
+
+drop policy if exists "org_settings_delete_authenticated" on public.org_settings;
+create policy "org_settings_delete_authenticated"
+  on public.org_settings
   for delete
   to authenticated
   using ((select private.is_admin()));

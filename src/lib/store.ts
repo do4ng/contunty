@@ -1,12 +1,15 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import {
+  DEFAULT_ORG_SETTINGS,
   DEFAULT_SETTINGS,
   createPost as apiCreatePost,
   createProject as apiCreateProject,
   deleteImage as apiDeleteImage,
   deletePost as apiDeletePost,
   deleteProject as apiDeleteProject,
+  getOrgSettings as apiGetOrgSettings,
   getPostById as apiGetPostById,
+  getPublicOrgInfo as apiGetPublicOrgInfo,
   getPublicSiteInfo as apiGetPublicSiteInfo,
   getSettings as apiGetSettings,
   listImages as apiListImages,
@@ -17,6 +20,7 @@ import {
   normalizeDirectoryName,
   renamePostsDirectory as apiRenamePostsDirectory,
   saveDirectories as apiSaveDirectories,
+  saveOrgSettings as apiSaveOrgSettings,
   saveSettings as apiSaveSettings,
   updatePost as apiUpdatePost,
   updatePostDirectory as apiUpdatePostDirectory,
@@ -28,6 +32,7 @@ import { applyThemePreference } from './theme';
 import type {
   AppSettings,
   EditorDefaultView,
+  OrgSettings,
   Post,
   PostInput,
   PostSummary,
@@ -52,6 +57,9 @@ export interface ProjectDataSlice {
 }
 
 export interface DataStoreState {
+  orgSettings: OrgSettings;
+  orgSettingsLoaded: boolean;
+  orgSettingsLoading: boolean;
   projects: Project[];
   projectsLoaded: boolean;
   projectsLoading: boolean;
@@ -65,6 +73,9 @@ interface DataStore {
   getState: () => DataStoreState;
   subscribe: (listener: () => void) => () => void;
   getProjectSlice: (projectId: string) => ProjectDataSlice;
+  loadOrgSettings: (force?: boolean) => Promise<OrgSettings>;
+  loadPublicOrgInfo: () => Promise<{ org_name: string; org_description: string }>;
+  updateOrgSettings: (next: OrgSettings) => Promise<OrgSettings>;
   loadProjects: (isApproved: boolean, force?: boolean) => Promise<Project[]>;
   createProject: (input: ProjectInput) => Promise<Project>;
   updateProject: (id: string, input: Partial<ProjectInput>) => Promise<Project>;
@@ -119,6 +130,9 @@ export const EMPTY_PROJECT_SLICE: ProjectDataSlice = {
 };
 
 const INITIAL_STATE: DataStoreState = {
+  orgSettings: DEFAULT_ORG_SETTINGS,
+  orgSettingsLoaded: false,
+  orgSettingsLoading: false,
   projects: [],
   projectsLoaded: false,
   projectsLoading: false,
@@ -155,6 +169,7 @@ interface PersistedProjectSlice {
 }
 
 interface PersistedCache {
+  orgSettings?: OrgSettings;
   projects?: Project[];
   editorViewMode?: EditorDefaultView;
   byProject?: Record<string, PersistedProjectSlice>;
@@ -205,6 +220,7 @@ function writePersistedCache(state: DataStoreState): void {
       };
     }
     const payload: PersistedCache = {
+      orgSettings: state.orgSettings,
       projects: state.projects,
       ...(state.editorViewMode ? { editorViewMode: state.editorViewMode } : {}),
       byProject,
@@ -358,12 +374,18 @@ function createDataStore(): DataStore {
 
   let state: DataStoreState = {
     ...INITIAL_STATE,
+    orgSettings: persisted?.orgSettings
+      ? { ...DEFAULT_ORG_SETTINGS, ...persisted.orgSettings }
+      : DEFAULT_ORG_SETTINGS,
     projects: Array.isArray(persisted?.projects) ? persisted.projects : [],
     editorViewMode: normalizeEditorViewMode(persisted?.editorViewMode),
     byProject: initialByProject,
   };
   const listeners = new Set<() => void>();
 
+  let orgSettingsInFlight: Promise<OrgSettings> | null = null;
+  let publicOrgInfoLoaded = false;
+  let publicOrgInfoInFlight: Promise<{ org_name: string; org_description: string }> | null = null;
   let projectsInFlight: Promise<Project[]> | null = null;
   const settingsInFlight = new Map<string, Promise<AppSettings>>();
   const publicInfoLoaded = new Set<string>();
@@ -403,6 +425,85 @@ function createDataStore(): DataStore {
       },
       persist,
     );
+  }
+
+  async function loadOrgSettings(force = false): Promise<OrgSettings> {
+    if (!force && state.orgSettingsLoaded) {
+      return state.orgSettings;
+    }
+    if (orgSettingsInFlight) {
+      return orgSettingsInFlight;
+    }
+
+    emit({ orgSettingsLoading: true });
+    orgSettingsInFlight = apiGetOrgSettings()
+      .then((loaded) => {
+        emit(
+          {
+            orgSettings: loaded,
+            orgSettingsLoaded: true,
+            orgSettingsLoading: false,
+          },
+          true,
+        );
+        return loaded;
+      })
+      .catch((err) => {
+        emit({ orgSettingsLoading: false });
+        throw err;
+      })
+      .finally(() => {
+        orgSettingsInFlight = null;
+      });
+
+    return orgSettingsInFlight;
+  }
+
+  async function loadPublicOrgInfo(): Promise<{ org_name: string; org_description: string }> {
+    if (state.orgSettingsLoaded || publicOrgInfoLoaded) {
+      return {
+        org_name: state.orgSettings.org_name,
+        org_description: state.orgSettings.org_description,
+      };
+    }
+    if (publicOrgInfoInFlight) {
+      return publicOrgInfoInFlight;
+    }
+
+    publicOrgInfoInFlight = apiGetPublicOrgInfo()
+      .then((info) => {
+        publicOrgInfoLoaded = true;
+        emit(
+          {
+            orgSettings: {
+              ...state.orgSettings,
+              org_name: info.org_name,
+              org_description: info.org_description,
+            },
+          },
+          true,
+        );
+        return info;
+      })
+      .finally(() => {
+        publicOrgInfoInFlight = null;
+      });
+
+    return publicOrgInfoInFlight;
+  }
+
+  async function updateOrgSettings(next: OrgSettings): Promise<OrgSettings> {
+    applyThemePreference(next.default_theme);
+    const saved = await apiSaveOrgSettings(next);
+    emit(
+      {
+        orgSettings: saved,
+        orgSettingsLoaded: true,
+        orgSettingsLoading: false,
+      },
+      true,
+    );
+    return saved;
   }
 
   async function loadProjects(isApproved: boolean, force = false): Promise<Project[]> {
@@ -1003,6 +1104,9 @@ function createDataStore(): DataStore {
   }
 
   function clear() {
+    orgSettingsInFlight = null;
+    publicOrgInfoLoaded = false;
+    publicOrgInfoInFlight = null;
     projectsInFlight = null;
     settingsInFlight.clear();
     publicInfoLoaded.clear();
@@ -1022,6 +1126,9 @@ function createDataStore(): DataStore {
       return () => listeners.delete(listener);
     },
     getProjectSlice,
+    loadOrgSettings,
+    loadPublicOrgInfo,
+    updateOrgSettings,
     loadProjects,
     createProject,
     updateProject,
@@ -1055,6 +1162,12 @@ export function getDataStore(): DataStore {
       getState: () => INITIAL_STATE,
       subscribe: () => () => {},
       getProjectSlice: () => EMPTY_PROJECT_SLICE,
+      loadOrgSettings: async () => DEFAULT_ORG_SETTINGS,
+      loadPublicOrgInfo: async () => ({
+        org_name: DEFAULT_ORG_SETTINGS.org_name,
+        org_description: DEFAULT_ORG_SETTINGS.org_description,
+      }),
+      updateOrgSettings: async (next) => next,
       loadProjects: async () => [],
       createProject: async () => {
         throw new Error('Client only');
@@ -1111,6 +1224,30 @@ export function clearDataStore(): void {
 export function useDataStore(): DataStoreState {
   const store = getDataStore();
   return useSyncExternalStore(store.subscribe, store.getState, () => INITIAL_STATE);
+}
+
+export function useOrgSettings(isApproved = true) {
+  const state = useDataStore();
+
+  useEffect(() => {
+    if (isApproved && !state.orgSettingsLoaded) {
+      void getDataStore()
+        .loadOrgSettings()
+        .catch(() => {});
+    } else if (!isApproved && !state.orgSettingsLoaded) {
+      void getDataStore()
+        .loadPublicOrgInfo()
+        .catch(() => {});
+    }
+  }, [isApproved, state.orgSettingsLoaded]);
+
+  return {
+    orgSettings: state.orgSettings,
+    loaded: state.orgSettingsLoaded,
+    loading: isApproved && state.orgSettingsLoading && !state.orgSettingsLoaded,
+    save: (next: OrgSettings) => getDataStore().updateOrgSettings(next),
+    refresh: () => getDataStore().loadOrgSettings(true),
+  };
 }
 
 export function useProjects(isApproved: boolean) {

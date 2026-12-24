@@ -86,6 +86,12 @@ export interface MetadataFieldSchema {
   placeholder?: string;
 }
 
+export interface OrgSettings {
+  org_name: string;
+  org_description: string;
+  default_theme: ThemePreference;
+}
+
 export interface AppSettings {
   title_template: string;
   default_content: string;

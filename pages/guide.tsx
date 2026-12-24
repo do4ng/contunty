@@ -508,6 +508,15 @@ const { data: post } = await supabase
                     </tr>
                     <tr>
                       <td>
+                        <code>org_settings</code>
+                      </td>
+                      <td>
+                        <code>key</code>, <code>value</code>, <code>updated_at</code>
+                      </td>
+                      <td>Read: approved · Write: admin</td>
+                    </tr>
+                    <tr>
+                      <td>
                         <code>members</code>
                       </td>
                       <td>

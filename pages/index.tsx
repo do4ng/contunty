@@ -4,12 +4,13 @@ import { useRouter } from '$sendary-router';
 import { AppShell } from '../src/components/AppShell';
 import { RequireAuth, useAuth } from '../src/lib/auth';
 import { normalizeProjectSlug, validateProjectSlug } from '../src/lib/api';
-import { useProjects } from '../src/lib/store';
+import { useOrgSettings, useProjects } from '../src/lib/store';
 import { formatUpdatedAt } from '../src/lib/template';
 
 function ProjectsHubContent() {
   const router = useRouter();
   const { isApproved, isAdmin } = useAuth();
+  const { orgSettings } = useOrgSettings(isApproved);
   const { projects, loaded, loading, refreshing, error, refresh, create } =
     useProjects(isApproved);
 
@@ -79,7 +80,7 @@ function ProjectsHubContent() {
   return (
     <>
       <Head>
-        <title>Projects - contunty</title>
+        <title>{`Projects - ${orgSettings.org_name}`}</title>
       </Head>
       <AppShell>
         <div className="page-header">
@@ -88,7 +89,9 @@ function ProjectsHubContent() {
             <p className="page-subtitle">
               {showSkeleton
                 ? 'Loading projects…'
-                : `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`}
+                : orgSettings.org_description
+                  ? `${orgSettings.org_description} · ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`
+                  : `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`}
             </p>
           </div>
           <div className="post-row-actions">

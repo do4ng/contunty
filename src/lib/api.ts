@@ -14,6 +14,7 @@ import type {
   MemberStatus,
   MetadataFieldSchema,
   MetadataFieldType,
+  OrgSettings,
   Post,
   PostInput,
   PostMetadata,
@@ -42,6 +43,12 @@ export const RESERVED_PROJECT_SLUGS = new Set([
   '_error',
   '_layout',
 ]);
+
+export const DEFAULT_ORG_SETTINGS: OrgSettings = {
+  org_name: 'contunty',
+  org_description: '',
+  default_theme: 'system',
+};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   title_template: DEFAULT_TITLE_TEMPLATE,
@@ -959,6 +966,88 @@ export async function deleteImage(path: string): Promise<void> {
   if (error) {
     throw new Error(error.message);
   }
+}
+
+// ---------- Organization Settings (global) ----------
+
+export async function getOrgSettings(): Promise<OrgSettings> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.from('org_settings').select('key, value');
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  const map = new Map<string, string>();
+  for (const row of data ?? []) {
+    if (typeof row.key === 'string' && typeof row.value === 'string') {
+      map.set(row.key, row.value);
+    }
+  }
+
+  const rawTheme = map.get('default_theme');
+  const default_theme: ThemePreference =
+    rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'system'
+      ? rawTheme
+      : DEFAULT_ORG_SETTINGS.default_theme;
+
+  return {
+    org_name: map.get('org_name')?.trim() || DEFAULT_ORG_SETTINGS.org_name,
+    org_description: map.get('org_description') ?? '',
+    default_theme,
+  };
+}
+
+export async function getPublicOrgInfo(): Promise<{
+  org_name: string;
+  org_description: string;
+}> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_public_org_info');
+
+  if (error || !data || typeof data !== 'object') {
+    return {
+      org_name: DEFAULT_ORG_SETTINGS.org_name,
+      org_description: DEFAULT_ORG_SETTINGS.org_description,
+    };
+  }
+
+  const info = data as { org_name?: unknown; org_description?: unknown };
+  return {
+    org_name:
+      typeof info.org_name === 'string' && info.org_name.trim()
+        ? info.org_name.trim()
+        : DEFAULT_ORG_SETTINGS.org_name,
+    org_description: typeof info.org_description === 'string' ? info.org_description : '',
+  };
+}
+
+export async function saveOrgSettings(next: OrgSettings): Promise<OrgSettings> {
+  const supabase = getSupabaseClient();
+  const normalized: OrgSettings = {
+    org_name: next.org_name.trim() || DEFAULT_ORG_SETTINGS.org_name,
+    org_description: next.org_description.trim(),
+    default_theme:
+      next.default_theme === 'light' || next.default_theme === 'dark'
+        ? next.default_theme
+        : 'system',
+  };
+
+  const rows = [
+    { key: 'org_name', value: normalized.org_name },
+    { key: 'org_description', value: normalized.org_description },
+    { key: 'default_theme', value: normalized.default_theme },
+  ];
+
+  const { error } = await supabase
+    .from('org_settings')
+    .upsert(rows, { onConflict: 'key' });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return normalized;
 }
 
 // ---------- Members (global) ----------
