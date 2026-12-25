@@ -12,6 +12,7 @@ interface AuthState {
   member: Member | null;
   memberLoading: boolean;
   guestAccess: boolean;
+  projectGuestAccess: Record<string, boolean>;
   loading: boolean;
   configured: boolean;
 }
@@ -43,6 +44,7 @@ const SERVER_SNAPSHOT: AuthState = {
   member: null,
   memberLoading: false,
   guestAccess: false,
+  projectGuestAccess: {},
   loading: true,
   configured: isSupabaseConfigured(),
 };
@@ -103,11 +105,13 @@ function createAuthStore(): AuthStore {
     member: null,
     memberLoading: false,
     guestAccess: cachedGuestAccess,
+    projectGuestAccess: {},
     loading: true,
     configured,
   };
   let initialized = false;
   const listeners = new Set<() => void>();
+  const projectGuestInFlight = new Map<string, Promise<boolean>>();
 
   function emit(patch: Partial<AuthState>) {
     state = { ...state, ...patch };
@@ -125,20 +129,46 @@ function createAuthStore(): AuthStore {
   }
 
   async function checkGuestAccess(projectSlug?: string): Promise<boolean> {
-    try {
-      const supabase = getSupabaseClient();
-      const { data, error } = await supabase.rpc('is_guest_cms_enabled', {
-        target_project_slug: projectSlug ?? null,
-      });
-      if (error) return false;
-      const allowed = data === true;
-      if (!projectSlug) {
-        writeCachedGuestAccess(allowed);
+    if (projectSlug) {
+      if (projectSlug in state.projectGuestAccess) {
+        return state.projectGuestAccess[projectSlug];
       }
-      return allowed;
-    } catch {
-      return false;
+      const existing = projectGuestInFlight.get(projectSlug);
+      if (existing) return existing;
     }
+
+    const run = (async () => {
+      try {
+        const supabase = getSupabaseClient();
+        const { data, error } = await supabase.rpc('is_guest_cms_enabled', {
+          target_project_slug: projectSlug ?? null,
+        });
+        if (error) return false;
+        const allowed = data === true;
+        if (!projectSlug) {
+          writeCachedGuestAccess(allowed);
+        } else {
+          emit({
+            projectGuestAccess: {
+              ...state.projectGuestAccess,
+              [projectSlug]: allowed,
+            },
+          });
+        }
+        return allowed;
+      } catch {
+        return false;
+      } finally {
+        if (projectSlug) {
+          projectGuestInFlight.delete(projectSlug);
+        }
+      }
+    })();
+
+    if (projectSlug) {
+      projectGuestInFlight.set(projectSlug, run);
+    }
+    return run;
   }
 
   function ensureInitialized() {
@@ -391,6 +421,7 @@ function createAuthStore(): AuthStore {
       member: null,
       memberLoading: false,
       guestAccess: guestAllowed,
+      projectGuestAccess: {},
     });
   }
 
@@ -489,8 +520,19 @@ export function RequireAuth({
   fallback?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { isApproved, guestAccess, loading, configured, checkProjectGuestAccess } = useAuth();
+  const {
+    isApproved,
+    guestAccess,
+    projectGuestAccess,
+    loading,
+    configured,
+    checkProjectGuestAccess,
+  } = useAuth();
   const router = useRouter();
+  const cachedProjectGuest =
+    projectSlug && projectSlug in projectGuestAccess
+      ? projectGuestAccess[projectSlug]
+      : undefined;
   const [projectGuestState, setProjectGuestState] = useState<{
     slug: string | null;
     allowed: boolean;
@@ -502,7 +544,12 @@ export function RequireAuth({
   });
 
   const needsProjectGuestCheck = Boolean(
-    allowGuest && projectSlug && !loading && !isApproved && configured,
+    allowGuest &&
+      projectSlug &&
+      cachedProjectGuest === undefined &&
+      !loading &&
+      !isApproved &&
+      configured,
   );
 
   useEffect(() => {
@@ -519,9 +566,13 @@ export function RequireAuth({
   }, [needsProjectGuestCheck, projectSlug, checkProjectGuestAccess]);
 
   const projectGuestResolved =
-    !projectSlug || projectGuestState.slug === projectSlug;
+    !projectSlug ||
+    cachedProjectGuest !== undefined ||
+    projectGuestState.slug === projectSlug;
   const effectiveGuestAllowed = projectSlug
-    ? projectGuestResolved && projectGuestState.allowed
+    ? cachedProjectGuest !== undefined
+      ? cachedProjectGuest
+      : projectGuestResolved && projectGuestState.allowed
     : guestAccess;
 
   const checkingProjectGuest = Boolean(
@@ -551,7 +602,6 @@ export function RequireAuth({
         <header className="topbar">
           <div className="topbar-inner">
             <div className="brand">
-              <span className="brand-mark" aria-hidden="true" />
               <span className="ghost-block" style={{ width: 72, height: 14 }} />
             </div>
             <div className="loading-inline">

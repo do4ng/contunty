@@ -14,6 +14,7 @@ import {
 import { prehighlightMarkdownCodeBlocks } from '../../../src/lib/shiki';
 import {
   getDataStore,
+  usePost,
   useProjectBySlug,
   useSettings,
 } from '../../../src/lib/store';
@@ -296,8 +297,10 @@ function ContentView({
   const projectBase = `/${encodeURIComponent(projectSlug)}`;
   const { settings } = useSettings(projectId, !effectiveIsGuest && Boolean(projectId), projectSlug);
 
-  const cachedFromStore =
-    projectId && idOrSlug ? getDataStore().getCachedPost(projectId, idOrSlug) : null;
+  const { post: cachedFromStore, summary: cachedSummary, fresh: cachedFresh } = usePost(
+    projectId,
+    idOrSlug,
+  );
 
   const matchingServerPost =
     serverPost &&
@@ -343,11 +346,14 @@ function ContentView({
         return;
       }
 
-      const cached = getDataStore().getCachedPost(projectId, idOrSlug);
-      if (cached) {
-        void getDataStore().loadPostById(projectId, idOrSlug);
+      if (cachedFromStore) {
         setLoading(false);
         setNotFound(false);
+        if (!cachedFresh) {
+          void getDataStore()
+            .loadPostById(projectId, idOrSlug, true)
+            .catch(() => {});
+        }
         return;
       }
 
@@ -396,6 +402,8 @@ function ContentView({
     projectId,
     projectNotFound,
     idOrSlug,
+    cachedFromStore,
+    cachedFresh,
     matchingServerPost,
     effectiveIsGuest,
     authLoading,
@@ -453,8 +461,21 @@ function ContentView({
           </header>
           <main className="editor-main">
             <div className="editor-meta">
-              <div className="ghost-block" style={{ width: '48%', height: 28 }} />
-              <div className="ghost-block" style={{ width: 180, height: 14, marginTop: 12 }} />
+              {cachedSummary ? (
+                <>
+                  <h1 className="page-title" style={{ margin: 0 }}>
+                    {cachedSummary.title}
+                  </h1>
+                  <div className="post-row-meta" style={{ marginTop: 8 }}>
+                    <span className="mono-slug">{cachedSummary.slug}</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="ghost-block" style={{ width: '48%', height: 28 }} />
+                  <div className="ghost-block" style={{ width: 180, height: 14, marginTop: 12 }} />
+                </>
+              )}
             </div>
             <div className="ghost-editor-body">
               <div className="ghost-block ghost-line" style={{ width: '88%' }} />
@@ -569,6 +590,7 @@ function ContentView({
         <title>{`${post.title} - ${siteTitle}`}</title>
       </Head>
       <PostEditor
+        key={post.id}
         mode="edit"
         projectId={projectId}
         projectSlug={projectSlug}

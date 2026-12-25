@@ -137,7 +137,6 @@ export function AppShell({ siteTitle, project, children }: AppShellProps) {
         <div className="topbar-inner">
           <div className="brand-group">
             <Link href="/" className="brand" title="All projects">
-              <span className="brand-mark" aria-hidden="true" />
               <span className="brand-text">{orgName}</span>
             </Link>
 
@@ -184,7 +183,7 @@ export function AppShell({ siteTitle, project, children }: AppShellProps) {
                             </span>
                             {isCurrent && (
                               <i
-                                className="ri-check-line icon icon--sm"
+                                className="ri-check-line icon icon--sm nav-menu-item-check"
                                 aria-hidden="true"
                               />
                             )}

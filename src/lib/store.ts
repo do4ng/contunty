@@ -14,6 +14,7 @@ import {
   getSettings as apiGetSettings,
   listImages as apiListImages,
   listPosts as apiListPosts,
+  listPostsWithContent as apiListPostsWithContent,
   listProjects as apiListProjects,
   listPublicProjects as apiListPublicProjects,
   normalizeDirectoryList,
@@ -59,6 +60,7 @@ export interface ProjectDataSlice {
 export interface DataStoreState {
   orgSettings: OrgSettings;
   orgSettingsLoaded: boolean;
+  publicOrgInfoLoaded: boolean;
   orgSettingsLoading: boolean;
   projects: Project[];
   projectsLoaded: boolean;
@@ -89,7 +91,10 @@ interface DataStore {
   setEditorViewMode: (mode: EditorDefaultView) => void;
   loadPosts: (projectId: string, force?: boolean) => Promise<PostSummary[]>;
   getCachedPost: (projectId: string, idOrSlug: string) => Post | null;
+  isPostFresh: (projectId: string, idOrSlug: string) => boolean;
   loadPostById: (projectId: string, idOrSlug: string, force?: boolean) => Promise<Post | null>;
+  prefetchPost: (projectId: string, idOrSlug: string) => void;
+  prefetchProjectPosts: (projectId: string, force?: boolean) => Promise<void>;
   seedPost: (projectId: string, post: Post) => void;
   createPost: (projectId: string, input: PostInput) => Promise<Post>;
   updatePost: (projectId: string, id: string, input: PostInput) => Promise<Post>;
@@ -132,6 +137,7 @@ export const EMPTY_PROJECT_SLICE: ProjectDataSlice = {
 const INITIAL_STATE: DataStoreState = {
   orgSettings: DEFAULT_ORG_SETTINGS,
   orgSettingsLoaded: false,
+  publicOrgInfoLoaded: false,
   orgSettingsLoading: false,
   projects: [],
   projectsLoaded: false,
@@ -160,7 +166,7 @@ function toSummary(post: Post): PostSummary {
 const STORAGE_CACHE_KEY = 'contunty_cache_v2';
 const POST_CACHE_PREFIX = 'contunty_post_v2:';
 const POST_CACHE_INDEX_KEY = 'contunty_post_index_v2';
-const MAX_CACHED_POSTS = 30;
+const MAX_CACHED_POSTS = 50;
 const POST_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface PersistedProjectSlice {
@@ -277,15 +283,14 @@ function readCachedPostFromStorage(
       typeof parsed !== 'object' ||
       !parsed.post ||
       typeof parsed.post.id !== 'string' ||
-      parsed.post.project_id !== projectId ||
-      !isCacheFresh(parsed.cachedAt)
+      parsed.post.project_id !== projectId
     ) {
-      if (parsed?.post?.project_id === projectId || !isCacheFresh(parsed?.cachedAt)) {
-        removeCachedPostFromStorage(resolvedId);
-      }
       return null;
     }
-    return { post: parsed.post, cachedAt: parsed.cachedAt as number };
+    return {
+      post: parsed.post,
+      cachedAt: typeof parsed.cachedAt === 'number' ? parsed.cachedAt : 0,
+    };
   } catch {
     return null;
   }
@@ -358,6 +363,7 @@ function clearPersistedCache(): void {
 
 function createDataStore(): DataStore {
   const persisted = readPersistedCache();
+  const postCachedAt = new Map<string, number>();
   const initialByProject: Record<string, ProjectDataSlice> = {};
   if (persisted?.byProject && typeof persisted.byProject === 'object') {
     for (const [projectId, slice] of Object.entries(persisted.byProject)) {
@@ -369,6 +375,29 @@ function createDataStore(): DataStore {
         posts: Array.isArray(slice?.posts) ? slice.posts : [],
         postsById: {},
       };
+    }
+  }
+
+  // Hydrate cached full posts from localStorage into memory so clicks are instant even after reload
+  if (typeof window !== 'undefined') {
+    const index = readPostCacheIndex();
+    for (const id of index.order) {
+      try {
+        const raw = window.localStorage.getItem(`${POST_CACHE_PREFIX}${id}`);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as Partial<CachedPostEntry> | null;
+        if (!parsed?.post?.id || !parsed.post.project_id) continue;
+        const pid = parsed.post.project_id;
+        if (!initialByProject[pid]) {
+          initialByProject[pid] = { ...EMPTY_PROJECT_SLICE, postsById: {} };
+        }
+        initialByProject[pid].postsById[parsed.post.id] = parsed.post;
+        if (typeof parsed.cachedAt === 'number') {
+          postCachedAt.set(parsed.post.id, parsed.cachedAt);
+        }
+      } catch {
+        // Ignore malformed entry
+      }
     }
   }
 
@@ -391,9 +420,10 @@ function createDataStore(): DataStore {
   const publicInfoLoaded = new Set<string>();
   const publicInfoInFlight = new Map<string, Promise<{ site_title: string; site_intro: string }>>();
   const postsInFlight = new Map<string, Promise<PostSummary[]>>();
+  const projectPostsPrewarmInFlight = new Map<string, Promise<void>>();
+  const projectPostsPrewarmedAt = new Map<string, number>();
   const imagesInFlight = new Map<string, Promise<StorageImage[]>>();
   const postByIdInFlight = new Map<string, Promise<Post | null>>();
-  const postCachedAt = new Map<string, number>();
 
   function getProjectSlice(projectId: string): ProjectDataSlice {
     return state.byProject[projectId] ?? EMPTY_PROJECT_SLICE;
@@ -449,7 +479,7 @@ function createDataStore(): DataStore {
         return loaded;
       })
       .catch((err) => {
-        emit({ orgSettingsLoading: false });
+        emit({ orgSettingsLoading: false, orgSettingsLoaded: true });
         throw err;
       })
       .finally(() => {
@@ -480,10 +510,19 @@ function createDataStore(): DataStore {
               org_name: info.org_name,
               org_description: info.org_description,
             },
+            publicOrgInfoLoaded: true,
           },
           true,
         );
         return info;
+      })
+      .catch(() => {
+        publicOrgInfoLoaded = true;
+        emit({ publicOrgInfoLoaded: true });
+        return {
+          org_name: state.orgSettings.org_name,
+          org_description: state.orgSettings.org_description,
+        };
       })
       .finally(() => {
         publicOrgInfoInFlight = null;
@@ -699,6 +738,10 @@ function createDataStore(): DataStore {
           },
           true,
         );
+        // Quietly prewarm full post content in the background so clicking any post is instant
+        if (rows.length > 0) {
+          void prefetchProjectPosts(projectId, force).catch(() => {});
+        }
         return rows;
       })
       .catch((err) => {
@@ -716,26 +759,75 @@ function createDataStore(): DataStore {
     return promise;
   }
 
-  function findFreshMemoryPost(projectId: string, idOrSlug: string): Post | null {
+  function findMemoryPost(projectId: string, idOrSlug: string): Post | null {
     const slice = getProjectSlice(projectId);
     const direct = slice.postsById[idOrSlug];
-    if (direct && isCacheFresh(postCachedAt.get(direct.id))) {
-      return direct;
-    }
-    const bySlug = Object.values(slice.postsById).find((p) => p.slug === idOrSlug);
-    if (bySlug && isCacheFresh(postCachedAt.get(bySlug.id))) {
-      return bySlug;
-    }
-    return null;
+    if (direct) return direct;
+    return Object.values(slice.postsById).find((p) => p.slug === idOrSlug) ?? null;
+  }
+
+  function isPostFresh(projectId: string, idOrSlug: string): boolean {
+    if (!projectId || !idOrSlug) return false;
+    const mem = findMemoryPost(projectId, idOrSlug);
+    if (!mem) return false;
+    return isCacheFresh(postCachedAt.get(mem.id));
   }
 
   function getCachedPost(projectId: string, idOrSlug: string): Post | null {
     if (!projectId || !idOrSlug) return null;
-    const mem = findFreshMemoryPost(projectId, idOrSlug);
+    const mem = findMemoryPost(projectId, idOrSlug);
     if (mem) return mem;
     const slice = getProjectSlice(projectId);
     const fromStorage = readCachedPostFromStorage(projectId, idOrSlug, slice.posts);
     return fromStorage ? fromStorage.post : null;
+  }
+
+  async function prefetchProjectPosts(projectId: string, force = false): Promise<void> {
+    if (!projectId) return;
+    if (!force && isCacheFresh(projectPostsPrewarmedAt.get(projectId))) {
+      return;
+    }
+    const existing = projectPostsPrewarmInFlight.get(projectId);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = apiListPostsWithContent(projectId, MAX_CACHED_POSTS)
+      .then((posts) => {
+        const now = Date.now();
+        projectPostsPrewarmedAt.set(projectId, now);
+        if (posts.length === 0) return;
+
+        const latest = getProjectSlice(projectId);
+        const nextById = { ...latest.postsById };
+        let changed = false;
+
+        for (const post of posts) {
+          postCachedAt.set(post.id, now);
+          writeCachedPostToStorage(post, now);
+          const prev = nextById[post.id];
+          if (!prev || prev.updated_at !== post.updated_at || prev.content !== post.content) {
+            nextById[post.id] = post;
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          emitSlice(projectId, { postsById: nextById });
+        }
+      })
+      .finally(() => {
+        projectPostsPrewarmInFlight.delete(projectId);
+      });
+
+    projectPostsPrewarmInFlight.set(projectId, promise);
+    return promise;
+  }
+
+  function prefetchPost(projectId: string, idOrSlug: string): void {
+    if (!projectId || !idOrSlug) return;
+    if (isPostFresh(projectId, idOrSlug)) return;
+    void loadPostById(projectId, idOrSlug, true).catch(() => {});
   }
 
   async function loadPostById(
@@ -746,10 +838,10 @@ function createDataStore(): DataStore {
     if (!projectId || !idOrSlug) return null;
     const slice = getProjectSlice(projectId);
     if (!force) {
-      const mem = findFreshMemoryPost(projectId, idOrSlug);
-      if (mem) return mem;
+      const mem = findMemoryPost(projectId, idOrSlug);
+      if (mem && isCacheFresh(postCachedAt.get(mem.id))) return mem;
       const fromStorage = readCachedPostFromStorage(projectId, idOrSlug, slice.posts);
-      if (fromStorage) {
+      if (fromStorage && isCacheFresh(fromStorage.cachedAt)) {
         postCachedAt.set(fromStorage.post.id, fromStorage.cachedAt);
         emitSlice(projectId, {
           postsById: { ...slice.postsById, [fromStorage.post.id]: fromStorage.post },
@@ -1112,6 +1204,8 @@ function createDataStore(): DataStore {
     publicInfoLoaded.clear();
     publicInfoInFlight.clear();
     postsInFlight.clear();
+    projectPostsPrewarmInFlight.clear();
+    projectPostsPrewarmedAt.clear();
     imagesInFlight.clear();
     postByIdInFlight.clear();
     postCachedAt.clear();
@@ -1139,7 +1233,10 @@ function createDataStore(): DataStore {
     setEditorViewMode,
     loadPosts,
     getCachedPost,
+    isPostFresh,
     loadPostById,
+    prefetchPost,
+    prefetchProjectPosts,
     seedPost,
     createPost,
     updatePost,
@@ -1185,7 +1282,10 @@ export function getDataStore(): DataStore {
       setEditorViewMode: () => {},
       loadPosts: async () => [],
       getCachedPost: () => null,
+      isPostFresh: () => false,
       loadPostById: async () => null,
+      prefetchPost: () => {},
+      prefetchProjectPosts: async () => {},
       seedPost: () => {},
       createPost: async () => {
         throw new Error('Client only');
@@ -1244,6 +1344,7 @@ export function useOrgSettings(isApproved = true) {
   return {
     orgSettings: state.orgSettings,
     loaded: state.orgSettingsLoaded,
+    ready: state.orgSettingsLoaded || (!isApproved && state.publicOrgInfoLoaded),
     loading: isApproved && state.orgSettingsLoading && !state.orgSettingsLoaded,
     save: (next: OrgSettings) => getDataStore().updateOrgSettings(next),
     refresh: () => getDataStore().loadOrgSettings(true),
@@ -1267,6 +1368,7 @@ export function useProjects(isApproved: boolean) {
   return {
     projects: state.projects,
     loaded: state.projectsLoaded || hasCached,
+    resolved: state.projectsLoaded && state.projectsScope === desiredScope,
     loading: !state.projectsLoaded && !hasCached && state.projectsLoading,
     refreshing: (state.projectsLoaded || hasCached) && state.projectsLoading,
     error: state.projectsError,
@@ -1369,6 +1471,28 @@ export function usePosts(projectId: string | undefined) {
     deleteDirectory: (name: string) =>
       projectId ? getDataStore().deleteDirectory(projectId, name) : Promise.resolve([]),
   };
+}
+
+export function usePost(projectId: string | undefined, idOrSlug: string | undefined) {
+  const state = useDataStore();
+  const slice = projectId ? state.byProject[projectId] ?? EMPTY_PROJECT_SLICE : EMPTY_PROJECT_SLICE;
+
+  let post: Post | null = null;
+  if (projectId && idOrSlug) {
+    post =
+      slice.postsById[idOrSlug] ??
+      Object.values(slice.postsById).find((p) => p.slug === idOrSlug) ??
+      getDataStore().getCachedPost(projectId, idOrSlug);
+  }
+
+  const summary =
+    projectId && idOrSlug
+      ? slice.posts.find((p) => p.id === idOrSlug || p.slug === idOrSlug) ?? null
+      : null;
+
+  const fresh = Boolean(projectId && idOrSlug && getDataStore().isPostFresh(projectId, idOrSlug));
+
+  return { post, summary, fresh };
 }
 
 export function useImages(projectId: string | undefined) {

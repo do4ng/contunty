@@ -14,7 +14,6 @@ export default function ErrorPage({ status = 404, message }: ErrorPageProps) {
       <div className="login-wrapper">
         <div className="login-card">
           <div className="login-brand">
-            <span className="brand-mark" aria-hidden="true" />
             <span>contunty</span>
           </div>
           <h1 className="login-heading">{status}</h1>

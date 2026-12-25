@@ -6,9 +6,48 @@ import { deleteMember, listMembers, updateMember } from '../src/lib/api';
 import { formatUpdatedAt } from '../src/lib/template';
 import type { Member, MemberRole, MemberStatus } from '../src/types/database';
 
+function MembersListSkeleton() {
+  return (
+    <div className="members-group" style={{ marginTop: 0 }} aria-busy="true" aria-label="Loading members">
+      <div className="ghost-block" style={{ width: 140, height: 12, marginBottom: 12 }} />
+      <div className="members-list">
+        {[46, 58, 40].map((w, i) => (
+          <div key={i} className="member-row">
+            <div className="member-row-info" style={{ flex: 1 }}>
+              <div className="ghost-block" style={{ width: `${w}%`, height: 15 }} />
+              <div className="ghost-block" style={{ width: 120, height: 11, marginTop: 7 }} />
+            </div>
+            <div className="member-row-actions">
+              <span className="ghost-block" style={{ width: 108, height: 28 }} />
+              <span className="ghost-block" style={{ width: 64, height: 28 }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MembersSkeleton() {
+  return (
+    <AppShell>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Members</h1>
+          <p className="page-subtitle">
+            Organization-wide access and signup approvals across all projects.
+          </p>
+        </div>
+      </div>
+      <MembersListSkeleton />
+    </AppShell>
+  );
+}
+
 function MembersContent() {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, loading: authLoading } = useAuth();
   const [members, setMembers] = useState<Member[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,6 +62,7 @@ function MembersContent() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load members.');
     } finally {
+      setLoaded(true);
       setLoading(false);
     }
   }
@@ -79,6 +119,8 @@ function MembersContent() {
     }
   }
 
+  const listLoading = authLoading || (isAdmin && !loaded && !error);
+
   return (
     <>
       <Head>
@@ -105,7 +147,9 @@ function MembersContent() {
           )}
         </div>
 
-        {!isAdmin ? (
+        {listLoading ? (
+          <MembersListSkeleton />
+        ) : !isAdmin ? (
           <div className="empty-state">
             <p>Member management is restricted to organization admins.</p>
             <Link href="/" className="btn">
@@ -284,7 +328,7 @@ function MembersContent() {
 
 export default function MembersPage() {
   return (
-    <RequireAuth>
+    <RequireAuth fallback={<MembersSkeleton />}>
       <MembersContent />
     </RequireAuth>
   );

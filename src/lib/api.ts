@@ -368,6 +368,43 @@ export async function listPosts(projectId: string): Promise<PostSummary[]> {
   }));
 }
 
+export async function listPostsWithContent(
+  projectId: string,
+  limit = 50,
+): Promise<Post[]> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('posts')
+    .select(
+      'id, project_id, slug, title, content, directory, position, metadata, is_published, created_at, updated_at',
+    )
+    .eq('project_id', projectId)
+    .order('position', { ascending: true })
+    .order('updated_at', { ascending: false })
+    .limit(limit);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (data ?? []).map((row) => ({
+    ...(row as Omit<Post, 'metadata' | 'directory' | 'position'>),
+    content: typeof (row as { content?: unknown }).content === 'string'
+      ? ((row as { content?: string }).content ?? '')
+      : '',
+    directory: normalizeDirectoryName(
+      typeof (row as { directory?: unknown }).directory === 'string'
+        ? ((row as { directory?: string }).directory ?? '')
+        : '',
+    ),
+    position:
+      typeof (row as { position?: unknown }).position === 'number'
+        ? ((row as { position?: number }).position ?? 0)
+        : 0,
+    metadata: normalizeMetadata((row as { metadata?: unknown }).metadata),
+  }));
+}
+
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

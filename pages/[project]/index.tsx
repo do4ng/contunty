@@ -6,7 +6,7 @@ import { MarkdownPreview } from '../../src/components/MarkdownPreview';
 import { Select } from '../../src/components/Select';
 import { RequireAuth, useAuth } from '../../src/lib/auth';
 import { normalizeDirectoryList } from '../../src/lib/api';
-import { usePosts, useProjectBySlug, useSettings } from '../../src/lib/store';
+import { getDataStore, usePosts, useProjectBySlug, useSettings } from '../../src/lib/store';
 import { formatUpdatedAt } from '../../src/lib/template';
 
 export async function getServerSideProps() {
@@ -54,7 +54,6 @@ function DashboardSkeleton() {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
-            <span className="brand-mark" aria-hidden="true" />
             <span className="ghost-block ghost-brand" />
           </div>
           <div className="nav-group" aria-hidden="true">
@@ -971,6 +970,15 @@ function DashboardContent({ projectSlug }: { projectSlug: string }) {
                       <Link
                         href={`${projectBase}/c/${encodeURIComponent(post.slug)}`}
                         className="post-row-title"
+                        onMouseEnter={() => {
+                          if (project?.id) getDataStore().prefetchPost(project.id, post.slug);
+                        }}
+                        onFocus={() => {
+                          if (project?.id) getDataStore().prefetchPost(project.id, post.slug);
+                        }}
+                        onTouchStart={() => {
+                          if (project?.id) getDataStore().prefetchPost(project.id, post.slug);
+                        }}
                       >
                         {post.title}
                       </Link>
@@ -1014,6 +1022,15 @@ function DashboardContent({ projectSlug }: { projectSlug: string }) {
                         <Link
                           href={`${projectBase}/c/${encodeURIComponent(post.slug)}`}
                           className="btn btn--sm"
+                          onMouseEnter={() => {
+                            if (project?.id) getDataStore().prefetchPost(project.id, post.slug);
+                          }}
+                          onFocus={() => {
+                            if (project?.id) getDataStore().prefetchPost(project.id, post.slug);
+                          }}
+                          onTouchStart={() => {
+                            if (project?.id) getDataStore().prefetchPost(project.id, post.slug);
+                          }}
                         >
                           <i className="ri-eye-line icon icon--sm" aria-hidden="true" />
                           <span>Read</span>
